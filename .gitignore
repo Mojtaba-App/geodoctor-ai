@@ -31,6 +31,7 @@ nosetests.xml
 *.ui.autosave
 *.orig
 *.rej
+symbology-style.db
 
 # Packaging artifacts (never commit release zips)
 *.zip
@@ -81,3 +82,7 @@ docs/_build/
 /output/
 /*.gpkg
 !test/**/*.gpkg
+
+# Private web/server workspace (separate private Git repo later).
+# Never commit website, payment, or phase decision docs into the public plugin repo.
+/web/

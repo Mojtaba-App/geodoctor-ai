@@ -1,0 +1,237 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://geodoctor.local/schemas/rules.schema.json",
+  "title": "GeoDoctor AI Rule Set",
+  "description": "Versioned whitelist schema for deterministic QC rules. LLM output must validate against this schema before activation.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "rules"],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "name": {
+      "type": "string",
+      "maxLength": 120
+    },
+    "domain_pack": {
+      "type": "string",
+      "enum": ["parcels", "land_use", "roads", "water", "survey", "custom"]
+    },
+    "rules": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/rule" }
+    },
+    "manual_checks": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/manualCheck" },
+      "default": []
+    }
+  },
+  "$defs": {
+    "severity": {
+      "type": "string",
+      "enum": ["error", "warning", "info"]
+    },
+    "manualCheck": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source_clause"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "source_clause": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "note": { "type": "string", "maxLength": 1000 }
+      }
+    },
+    "rule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "active", "severity", "target"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "type": {
+          "type": "string",
+          "enum": [
+            "invalid_geometry",
+            "null_or_empty_geometry",
+            "duplicate_geometry",
+            "polygon_overlaps",
+            "polygon_gaps",
+            "crs_expected",
+            "required_field_empty",
+            "allowed_values_or_range",
+            "field_uniqueness",
+            "min_area_or_length"
+          ]
+        },
+        "active": { "type": "boolean" },
+        "severity": { "$ref": "#/$defs/severity" },
+        "target": { "$ref": "#/$defs/target" },
+        "parameters": { "type": "object" },
+        "source_clause": { "type": "string", "maxLength": 2000 },
+        "confidence_note": { "type": "string", "maxLength": 500 },
+        "origin": {
+          "type": "string",
+          "enum": ["manual", "preset", "ai_proposed"],
+          "default": "manual"
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "crs_expected" } } },
+          "then": {
+            "properties": {
+              "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["expected_authid"],
+                "properties": {
+                  "expected_authid": {
+                    "type": "string",
+                    "description": "e.g. EPSG:32639",
+                    "minLength": 3,
+                    "maxLength": 64
+                  },
+                  "allow_undefined": { "type": "boolean", "default": false }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "required_field_empty" } } },
+          "then": {
+            "properties": {
+              "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["field"],
+                "properties": {
+                  "field": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "treat_whitespace_as_empty": { "type": "boolean", "default": true }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "allowed_values_or_range" } } },
+          "then": {
+            "properties": {
+              "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["field"],
+                "properties": {
+                  "field": { "type": "string", "minLength": 1, "maxLength": 128 },
+                  "allowed_values": {
+                    "type": "array",
+                    "items": { "type": ["string", "number", "boolean"] },
+                    "maxItems": 500
+                  },
+                  "minimum": { "type": "number" },
+                  "maximum": { "type": "number" },
+                  "inclusive": { "type": "boolean", "default": true }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "field_uniqueness" } } },
+          "then": {
+            "properties": {
+              "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["fields"],
+                "properties": {
+                  "fields": {
+                    "type": "array",
+                    "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+                    "minItems": 1,
+                    "maxItems": 5
+                  },
+                  "ignore_nulls": { "type": "boolean", "default": true }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "min_area_or_length" } } },
+          "then": {
+            "properties": {
+              "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["minimum", "unit"],
+                "properties": {
+                  "minimum": { "type": "number", "exclusiveMinimum": 0 },
+                  "unit": {
+                    "type": "string",
+                    "enum": ["map_units", "meters", "square_meters"]
+                  },
+                  "geometry_role": {
+                    "type": "string",
+                    "enum": ["area", "length"],
+                    "description": "area for polygons, length for lines"
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "invalid_geometry",
+                  "null_or_empty_geometry",
+                  "duplicate_geometry",
+                  "polygon_overlaps",
+                  "polygon_gaps"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "parameters": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "tolerance": { "type": "number", "minimum": 0 },
+                  "needs_review": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["layer"],
+      "properties": {
+        "layer": {
+          "type": "string",
+          "description": "Layer name or stable selector used in the rule set",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "geometry_types": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["Point", "LineString", "Polygon", "MultiPoint", "MultiLineString", "MultiPolygon"]
+          },
+          "uniqueItems": true
+        }
+      }
+    }
+  }
+}

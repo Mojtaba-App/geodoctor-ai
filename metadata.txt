@@ -1,17 +1,19 @@
 [general]
 name=GeoDoctor AI
-qgisMinimumVersion=3.0
-description=AI-powered geospatial data quality and analysis assistant for QGIS
-version=0.1
+qgisMinimumVersion=3.40
+qgisMaximumVersion=4.99
+description=Check spatial data against client specifications before delivery
+version=0.7.1
 author=program4dev
 email=seyedmojtaba.abbasi@gmail.com
-about=GeoDoctor AI is an intelligent geospatial data quality assistant for QGIS. It profiles data, validates geometry, assesses attribute quality, detects spatial anomalies and offers AI-assisted analysis and repair with local or cloud models.
+about=GeoDoctor AI helps GIS and surveying professionals profile layers, run deterministic quality checks, optionally propose rules from specification text, preview safe fixes on a copy, and produce a compliance report. Free offline core requires no account. Optional cloud rule extraction and official branded reports use prepaid credits enforced on the server. Specification text may be confidential; the plugin asks for consent before any network send. This is not a general chatbot and the report is not an official certification. External services (when used): the GeoDoctor API, a user-configured AI provider, and Zarinpal for credit purchases.
 tracker=https://github.com/Mojtaba-App/geodoctor-ai/issues
 repository=https://github.com/Mojtaba-App/geodoctor-ai
-homepage=https://github.com/Mojtaba-App
-tags=qgis, gis, ai, geoai, pyqgis, geospatial, data quality, validation, anomaly detection
+homepage=https://github.com/Mojtaba-App/geodoctor-ai
+tags=qgis,gis,data quality,validation,compliance,persian,geospatial
 icon=icon.png
 hasProcessingProvider=no
 experimental=True
 deprecated=False
 server=False
+

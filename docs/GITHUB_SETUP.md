@@ -221,15 +221,15 @@ gh pr create --fill
 | Repository | Visibility | Contents |
 |---|---|---|
 | `Mojtaba-App/geodoctor-ai` | Public | QGIS plugin only |
-| Website / API / payment / credits | Private (separate repo; create later) | `public/`, `app/`, DB, cron, `.env.example` |
+| Website / API / payment / credits | Private (separate repo) | Local `web/` tree: `public/`, `app/`, DB, cron, `.env.example` |
 
 Rules:
 
 - The plugin talks to the server **only** over HTTPS API.
-- Never copy private server files into this public repo.
-- API contract source of truth will live at `docs/openapi.yaml` in this plugin repo (added in a later phase).
+- Never copy private server files into this public repo (`/web/` is gitignored).
+- API contract source of truth: `docs/openapi.yaml` in this plugin repo.
 
-This workspace root currently **is** the public plugin Git repository. A future restructure may introduce sibling `plugin/` and `web/` folders as independent repos; until then, treat **this folder** as the public plugin repo.
+This workspace root **is** the public plugin Git repository. The sibling `web/` directory is a separate private Git repository (never published inside the plugin zip or this public remote).
 
 ---
 

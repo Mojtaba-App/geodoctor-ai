@@ -1,0 +1,584 @@
+openapi: 3.0.3
+info:
+  title: GeoDoctor AI API
+  version: 1.0.0
+  description: |
+    HTTPS API contract between the GeoDoctor QGIS plugin / website and the private server.
+    Paid endpoints are enforced server-side. Clients must never be trusted for credits or payment status.
+    Zarinpal v4 request/verify hosts and success codes 100/101 are implemented server-side.
+    Production payment remains gated until launch FILL_IN flags are set.
+  contact:
+    name: program4dev
+    email: seyedmojtaba.abbasi@gmail.com
+servers:
+  - url: https://{host}/api/v1
+    variables:
+      host:
+        default: example.ir
+        description: Production host (domain not purchased yet)
+tags:
+  - name: auth
+  - name: account
+  - name: credits
+  - name: jobs
+  - name: payments
+  - name: meta
+paths:
+  /health:
+    get:
+      tags: [meta]
+      summary: Liveness check
+      operationId: getHealth
+      security: []
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok]
+                  time_utc:
+                    type: string
+                    format: date-time
+
+  /auth/device/code:
+    post:
+      tags: [auth]
+      summary: Start device-code login for the plugin
+      operationId: createDeviceCode
+      security: []
+      parameters: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [client_name]
+              additionalProperties: false
+              properties:
+                client_name:
+                  type: string
+                  maxLength: 80
+                  description: Plugin version / OS label
+                client_version:
+                  type: string
+                  maxLength: 32
+      responses:
+        '200':
+          description: Device code issued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceCodeCreateResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+  /auth/device/poll:
+    post:
+      tags: [auth]
+      summary: Poll until device code approved; returns API token once
+      operationId: pollDeviceCode
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [device_code]
+              additionalProperties: false
+              properties:
+                device_code:
+                  type: string
+      responses:
+        '200':
+          description: Approved and token issued (single consume)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TokenResponse'
+        '202':
+          description: Pending user approval
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeviceCodePending'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '410':
+          description: Expired or already consumed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoke current API token
+      operationId: logout
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: Revoked
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /account/me:
+    get:
+      tags: [account]
+      summary: Current account profile and credit balance
+      operationId: getMe
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountMe'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /credits/packs:
+    get:
+      tags: [credits]
+      summary: List active credit packs (prices from server only)
+      operationId: listCreditPacks
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: Packs
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [packs]
+                properties:
+                  packs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/CreditPack'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /credits/ledger:
+    get:
+      tags: [credits]
+      summary: Recent ledger entries for current user
+      operationId: getLedger
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Ledger page
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries, balance]
+                properties:
+                  balance:
+                    type: integer
+                  entries:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LedgerEntry'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /jobs:
+    post:
+      tags: [jobs]
+      summary: Create a paid job (reserves credits)
+      operationId: createJob
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/JobCreateRequest'
+      responses:
+        '201':
+          description: Job queued
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '402':
+          description: Insufficient credits
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorEnvelope'
+        '422':
+          $ref: '#/components/responses/Unprocessable'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /jobs/{job_id}:
+    get:
+      tags: [jobs]
+      summary: Poll job status (ownership enforced)
+      operationId: getJob
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/JobId'
+      responses:
+        '200':
+          description: Job
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Job'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /payments/orders:
+    post:
+      tags: [payments]
+      summary: Create purchase order for a credit pack
+      operationId: createPaymentOrder
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [pack_code]
+              additionalProperties: false
+              properties:
+                pack_code:
+                  type: string
+      responses:
+        '201':
+          description: Order created; open payment_url in system browser
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrderCreated'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /payments/orders/{order_id}:
+    get:
+      tags: [payments]
+      summary: Get order status (ownership enforced)
+      operationId: getPaymentOrder
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Order
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentOrder'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /payments/zarinpal/callback:
+    get:
+      tags: [payments]
+      summary: Browser callback landing (does not grant credits by itself)
+      description: |
+        Public browser endpoint. MUST only record event and trigger/queue server-to-server verify.
+        Credit grant happens only after successful verify with stored amount+authority.
+        Browser query params: Authority, Status (OK / NOK).
+      operationId: zarinpalCallback
+      security: []
+      parameters:
+        - name: Authority
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: Status
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirect to dashboard purchases page
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque
+  parameters:
+    JobId:
+      name: job_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Bad request
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Unauthorized
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Forbidden:
+      description: Forbidden
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    NotFound:
+      description: Not found
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unprocessable:
+      description: Validation failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    RateLimited:
+      description: Rate limited
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          additionalProperties: false
+          properties:
+            code:
+              type: string
+              examples: [insufficient_credits, rate_limited, validation_error, unauthorized]
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+    DeviceCodeCreateResponse:
+      type: object
+      required: [device_code, user_code, verification_url, expires_in, interval]
+      properties:
+        device_code:
+          type: string
+        user_code:
+          type: string
+        verification_url:
+          type: string
+          format: uri
+        expires_in:
+          type: integer
+        interval:
+          type: integer
+          description: Polling interval seconds
+    DeviceCodePending:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [pending]
+    TokenResponse:
+      type: object
+      required: [access_token, token_type, expires_in, scope]
+      properties:
+        access_token:
+          type: string
+        token_type:
+          type: string
+          enum: [Bearer]
+        expires_in:
+          type: integer
+        scope:
+          type: string
+    AccountMe:
+      type: object
+      required: [email, locale, credits_balance]
+      properties:
+        email:
+          type: string
+          format: email
+        name:
+          type: string
+          nullable: true
+        locale:
+          type: string
+          enum: [fa, en]
+        credits_balance:
+          type: integer
+    CreditPack:
+      type: object
+      required: [code, title_fa, title_en, credits, amount, currency_unit]
+      properties:
+        code:
+          type: string
+        title_fa:
+          type: string
+        title_en:
+          type: string
+        credits:
+          type: integer
+        amount:
+          type: integer
+        currency_unit:
+          type: string
+          enum: [IRR, IRT]
+    LedgerEntry:
+      type: object
+      required: [id, entry_type, credits_delta, balance_after, created_at]
+      properties:
+        id:
+          type: integer
+        entry_type:
+          type: string
+          enum: [purchase, reserve, capture, release, adjust]
+        credits_delta:
+          type: integer
+        balance_after:
+          type: integer
+        note:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+    JobCreateRequest:
+      type: object
+      required: [type, payload]
+      additionalProperties: false
+      properties:
+        type:
+          type: string
+          enum: [ai_rules, official_report]
+        idempotency_key:
+          type: string
+          maxLength: 80
+        payload:
+          type: object
+          description: |
+            For ai_rules: specification_text + fields[{name,type}] only.
+            No geometries, attribute values, or file paths.
+          additionalProperties: true
+    Job:
+      type: object
+      required: [id, type, status, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          enum: [ai_rules, official_report]
+        status:
+          type: string
+          enum: [queued, running, succeeded, failed, cancelled]
+        result:
+          type: object
+          nullable: true
+          description: On ai_rules success, proposed rule set JSON validating against rules.schema.json
+        error:
+          $ref: '#/components/schemas/ErrorEnvelope'
+        created_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+          nullable: true
+    PaymentOrderCreated:
+      type: object
+      required: [order, payment_url]
+      properties:
+        order:
+          $ref: '#/components/schemas/PaymentOrder'
+        payment_url:
+          type: string
+          format: uri
+          description: Open in system browser; card data never touches plugin/server
+    PaymentOrder:
+      type: object
+      required: [id, pack_code, amount, currency_unit, credits, status]
+      properties:
+        id:
+          type: string
+          format: uuid
+        pack_code:
+          type: string
+        amount:
+          type: integer
+        currency_unit:
+          type: string
+          enum: [IRR, IRT]
+        credits:
+          type: integer
+        status:
+          type: string
+          enum: [pending, redirected, paid, failed, cancelled, expired]
+        credits_granted:
+          type: boolean
+```
