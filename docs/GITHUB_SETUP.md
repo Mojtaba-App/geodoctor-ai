@@ -221,7 +221,7 @@ gh pr create --fill
 | Repository | Visibility | Contents |
 |---|---|---|
 | `Mojtaba-App/geodoctor-ai` | Public | QGIS plugin only |
-| Website / API / payment / credits | Private (separate repo) | Local `web/` tree: `public/`, `app/`, DB, cron, `.env.example` |
+| [Mojtaba-App/geodoctor-ai-web](https://github.com/Mojtaba-App/geodoctor-ai-web) | Private | Local `web/` tree: `public/`, `app/`, DB, cron, `.env.example` |
 
 Rules:
 

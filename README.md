@@ -35,7 +35,7 @@ Release zip packaging will contain only the `geodoctor/` folder (plus root `meta
 | `docs/openapi.yaml` | API contract (plugin ↔ private server) |
 | `docs/schemas/rules.schema.json` | Public rule schema copy |
 | `tests/` | Unit tests (no QGIS required for most) |
-| `web/` | **Private** server/site tree — gitignored here; separate private repository |
+| `web/` | **Private** server/site tree — gitignored here; repo: https://github.com/Mojtaba-App/geodoctor-ai-web |
 
 ## Free vs paid (product intent)
 
