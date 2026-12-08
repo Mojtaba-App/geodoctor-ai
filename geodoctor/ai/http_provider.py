@@ -5,18 +5,24 @@ from __future__ import annotations
 
 import json
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
 from qgis.PyQt.QtCore import QByteArray, QEventLoop, QTimer, QUrl
 from qgis.PyQt.QtNetwork import QNetworkReply, QNetworkRequest
-from qgis.core import QgsApplication, QgsNetworkAccessManager
+from qgis.core import QgsNetworkAccessManager
 
 from .errors import ProviderError
 from .parse import parse_model_response
 from .prompt import build_chat_messages
+from .url_policy import parse_ai_endpoint
 
 
 class UserHttpAIProvider:
-    """Calls a user-configured OpenAI-compatible chat completions endpoint."""
+    """Calls a user-configured OpenAI-compatible chat completions endpoint.
+
+    Supports hosted APIs (HTTPS + optional key) and local servers (localhost HTTP,
+    often without a key).
+    """
 
     def __init__(
         self,
@@ -25,8 +31,9 @@ class UserHttpAIProvider:
         api_key: Optional[str] = None,
         timeout_ms: int = 60000,
     ):
-        self.base_url = (base_url or "").rstrip("/")
-        self.model = model or "gpt-4o-mini"
+        normalized, _host = parse_ai_endpoint(base_url)
+        self.base_url = normalized
+        self.model = (model or "").strip()
         self.api_key = api_key or ""
         self.timeout_ms = timeout_ms
 
@@ -36,25 +43,22 @@ class UserHttpAIProvider:
         fields: List[Dict[str, str]],
         locale: str,
     ) -> Dict[str, Any]:
-        if not self.base_url:
-            raise ProviderError("AI base URL is not configured")
+        if not self.model:
+            raise ProviderError("AI model name is required")
         messages = build_chat_messages(specification_text, fields, locale)
         url = self.base_url
         if not url.endswith("/chat/completions"):
-            # Accept either full path or host root
             if url.endswith("/v1"):
                 url = url + "/chat/completions"
             elif "/chat/completions" not in url:
                 url = url + "/v1/chat/completions"
 
-        # No vendor-specific response_format — keeps Ollama/local OpenAI-compat working.
-        body = {
+        body: Dict[str, Any] = {
             "model": self.model,
             "temperature": 0,
             "messages": messages,
         }
         raw = self._post_json(url, body)
-        # OpenAI-style envelope or raw JSON ruleset
         try:
             envelope = json.loads(raw)
         except json.JSONDecodeError:
@@ -69,9 +73,12 @@ class UserHttpAIProvider:
         return parse_model_response(raw)
 
     def _post_json(self, url: str, body: Dict[str, Any]) -> str:
+        request_origin = f"{urlparse(url).scheme}://{urlparse(url).netloc}".lower()
         request = QNetworkRequest(QUrl(url))
         request.setHeader(QNetworkRequest.ContentTypeHeader, "application/json")
-        request.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.NoLessSafeRedirectPolicy)
+        # Never follow redirects that could leak Authorization to another host.
+        manual = getattr(QNetworkRequest, "ManualRedirectPolicy", 0)
+        request.setAttribute(QNetworkRequest.RedirectPolicyAttribute, manual)
         if self.api_key:
             token = self.api_key.strip()
             if not token.lower().startswith("bearer "):
@@ -96,8 +103,19 @@ class UserHttpAIProvider:
             reply.deleteLater()
             raise ProviderError(f"AI network error: {err}")
 
+        # Block credentialed cross-host redirects (ManualRedirectPolicy should avoid them).
+        final = reply.attribute(QNetworkRequest.RedirectionTargetAttribute)
+        if final is not None:
+            reply.deleteLater()
+            raise ProviderError("AI endpoint redirected; refusing to follow with credentials.")
+
         payload = bytes(reply.readAll()).decode("utf-8", errors="replace")
         status = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
+        reply_url = reply.url().toString() if reply.url() else url
+        reply_origin = f"{urlparse(reply_url).scheme}://{urlparse(reply_url).netloc}".lower()
+        if self.api_key and reply_origin and request_origin and reply_origin != request_origin:
+            reply.deleteLater()
+            raise ProviderError("Refusing to read AI response from a different host.")
         reply.deleteLater()
         if status and int(status) >= 400:
             raise ProviderError(f"AI HTTP {status}: {payload[:400]}")

@@ -24,5 +24,6 @@ with this program; if not, write to the Free Software Foundation, Inc.,
 Full license text: https://www.gnu.org/licenses/old-licenses/gpl-2.0.html
 
 GeoDoctor AI plugin copyright (C) 2026 program4dev.
-Vazirmatn font files under fonts/Vazirmatn/ are licensed separately under the
-SIL Open Font License 1.1 (see fonts/Vazirmatn/OFL.txt).
+Bundled fonts (SIL Open Font License 1.1 / OFL), separate from GPL code:
+- fonts/Vazirmatn/ — Vazirmatn (see fonts/Vazirmatn/OFL.txt)
+- fonts/IBMPlexSans/ — IBM Plex Sans (see fonts/IBMPlexSans/OFL.txt)

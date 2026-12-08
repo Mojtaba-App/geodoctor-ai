@@ -15,8 +15,8 @@ from .core.i18n import (
     apply_ui_font,
     install_translator,
     normalize_language,
+    register_bundled_fonts,
     resolve_ui_language,
-    register_vazirmatn,
     t,
     uninstall_translator,
 )
@@ -37,6 +37,7 @@ class GeoDoctorPlugin:
         self.dock = None
         self.translator = None
         self.vazirmatn_family = None
+        self.en_font_family = None
         self._language = "en"
         self.controller = None
         self._layer_added_slot = None
@@ -57,7 +58,7 @@ class GeoDoctorPlugin:
             raise
 
     def _init_gui_impl(self) -> None:
-        self.vazirmatn_family = register_vazirmatn()
+        self.vazirmatn_family, self.en_font_family = register_bundled_fonts()
         self._language = resolve_ui_language()
         self.translator = install_translator(self._language)
 
@@ -65,7 +66,12 @@ class GeoDoctorPlugin:
         icon = QIcon(icon_path) if os.path.exists(icon_path) else QIcon()
 
         self.dock = GeoDoctorDock(self.iface.mainWindow())
-        apply_ui_font(self._language, self.vazirmatn_family, self.dock)
+        apply_ui_font(
+            self._language,
+            self.vazirmatn_family,
+            self.dock,
+            en_family=self.en_font_family,
+        )
         self.iface.addDockWidget(Qt.RightDockWidgetArea, self.dock)
         self.dock.hide()
         self.dock.set_layout_direction_for_language(self._language)
@@ -160,7 +166,12 @@ class GeoDoctorPlugin:
         uninstall_translator(self.translator)
         self.translator = install_translator(lang)
         if self.dock is not None:
-            apply_ui_font(lang, self.vazirmatn_family, self.dock)
+            apply_ui_font(
+                lang,
+                self.vazirmatn_family,
+                self.dock,
+                en_family=self.en_font_family,
+            )
             self.dock.set_layout_direction_for_language(lang)
             self.dock.set_language(lang)
             if self.controller is not None:

@@ -1,0 +1,11 @@
+Bundled UI fonts for GeoDoctor AI (local only — no runtime download).
+
+Vazirmatn — Persian UI
+  Source: https://github.com/rastikerdar/vazirmatn
+  License: SIL Open Font License 1.1 (Vazirmatn/OFL.txt)
+
+IBM Plex Sans — English UI
+  Source: https://github.com/IBM/plex
+  License: SIL Open Font License 1.1 (IBMPlexSans/OFL.txt)
+
+These font files are not covered by the plugin GPL; keep their OFL notices.
