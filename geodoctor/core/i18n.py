@@ -4,12 +4,15 @@
 from __future__ import annotations
 
 import os
-from typing import Optional
+from typing import Optional, Tuple
 
 from ..i18n.catalog_fa import FA
 from .settings_keys import KEY_UI_LANGUAGE
 
 ALLOWED_LANGUAGES = frozenset({"fa", "en"})
+
+# Bundled UI fonts (OFL) — never touch the global QGIS application font beyond the dock.
+_FONT_CACHE: dict = {"fa": None, "en": None, "loaded": False}
 
 
 def plugin_root() -> str:
@@ -83,19 +86,14 @@ def uninstall_translator(translator) -> None:
         QCoreApplication.removeTranslator(translator)
 
 
-def register_vazirmatn() -> Optional[str]:
-    """Register bundled Vazirmatn and return the family name if successful."""
+def _register_family(subdir: str, filenames: Tuple[str, ...]) -> Optional[str]:
     from qgis.PyQt.QtGui import QFontDatabase
 
-    fonts_dir = os.path.join(plugin_root(), "fonts", "Vazirmatn")
-    family = None
+    fonts_dir = os.path.join(plugin_root(), "fonts", subdir)
     if not os.path.isdir(fonts_dir):
         return None
-    for name in (
-        "Vazirmatn-Regular.ttf",
-        "Vazirmatn-Medium.ttf",
-        "Vazirmatn-Bold.ttf",
-    ):
+    family = None
+    for name in filenames:
         path = os.path.join(fonts_dir, name)
         if not os.path.isfile(path):
             continue
@@ -110,18 +108,70 @@ def register_vazirmatn() -> Optional[str]:
     return family
 
 
+def register_bundled_fonts() -> Tuple[Optional[str], Optional[str]]:
+    """Load OFL fonts shipped with the plugin. Returns (vazirmatn, ibm_plex_sans)."""
+    if _FONT_CACHE["loaded"]:
+        return _FONT_CACHE["fa"], _FONT_CACHE["en"]
+
+    vazir = _register_family(
+        "Vazirmatn",
+        (
+            "Vazirmatn-Regular.ttf",
+            "Vazirmatn-Medium.ttf",
+            "Vazirmatn-SemiBold.ttf",
+            "Vazirmatn-Bold.ttf",
+        ),
+    )
+    plex = _register_family(
+        "IBMPlexSans",
+        (
+            "IBMPlexSans-Regular.ttf",
+            "IBMPlexSans-Medium.ttf",
+            "IBMPlexSans-SemiBold.ttf",
+            "IBMPlexSans-Bold.ttf",
+        ),
+    )
+    _FONT_CACHE["fa"] = vazir
+    _FONT_CACHE["en"] = plex
+    _FONT_CACHE["loaded"] = True
+    return vazir, plex
+
+
+def register_vazirmatn() -> Optional[str]:
+    """Backward-compatible: register fonts and return Vazirmatn family."""
+    vazir, _plex = register_bundled_fonts()
+    return vazir
+
+
+def ui_font_family(language: str, vazirmatn_family: Optional[str] = None, en_family: Optional[str] = None) -> Optional[str]:
+    vazir, plex = register_bundled_fonts()
+    if language == "fa":
+        return vazirmatn_family or vazir
+    return en_family or plex
+
+
 def apply_ui_font(
     language: str,
-    vazirmatn_family: Optional[str],
+    vazirmatn_family: Optional[str] = None,
     widget=None,
+    en_family: Optional[str] = None,
 ) -> None:
-    """Apply Vazirmatn to the plugin dock only — never change the global QGIS font."""
+    """Apply bundled UI font to the plugin dock only — never change the global QGIS font."""
     from qgis.PyQt.QtGui import QFont
+    from qgis.PyQt.QtWidgets import QWidget
 
     if widget is None:
         return
-    if language == "fa" and vazirmatn_family:
-        widget.setFont(QFont(vazirmatn_family, 10))
-    else:
-        # Restore a neutral UI font for English without touching QGIS global font.
-        widget.setFont(QFont())
+
+    family = ui_font_family(language, vazirmatn_family, en_family)
+    point_size = 10
+    font = QFont(family, point_size) if family else QFont()
+    if family:
+        font.setStyleHint(QFont.SansSerif)
+        font.setHintingPreference(QFont.PreferFullHinting)
+
+    widget.setFont(font)
+    # Propagate to children so labels/buttons/tables do not keep the system face.
+    if isinstance(widget, QWidget):
+        for child in widget.findChildren(QWidget):
+            child.setFont(font)

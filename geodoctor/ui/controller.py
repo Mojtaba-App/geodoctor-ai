@@ -3,25 +3,49 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import os
+import uuid
 from typing import Dict, List, Optional
 
-from qgis.PyQt.QtCore import Qt
-from qgis.PyQt.QtWidgets import QFileDialog, QInputDialog, QLineEdit, QMessageBox, QTableWidgetItem
+from qgis.PyQt.QtCore import Qt, QUrl
+from qgis.PyQt.QtGui import QDesktopServices
+from qgis.PyQt.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QInputDialog,
+    QLineEdit,
+    QMessageBox,
+    QTableWidgetItem,
+)
 from qgis.core import Qgis, QgsApplication, QgsProject, QgsSettings, QgsVectorLayer
 
 from ..ai.auth_store import load_api_key, store_api_key
 from ..ai.errors import ProviderError
 from ..ai.http_provider import UserHttpAIProvider
 from ..ai.prompt import build_outbound_payload
-from ..checks.runner import summarize_results
-from ..checks.task import CheckTask, ProfileTask
-from ..core.layer_snapshot import build_layer_snapshot
-from ..core.models import Finding, LayerProfile, LayerSnapshot, RuleResult
+from ..ai.url_policy import ai_host, validate_ai_endpoint
 from ..api.client import ApiError, GeoDoctorApiClient
 from ..api.device_auth import run_device_login
-from ..api.token_store import clear_access_token, load_access_token, store_access_token
+from ..api.token_store import (
+    clear_access_token,
+    load_access_token,
+    store_access_token,
+    stored_token_origin,
+)
+from ..checks.runner import summarize_results
+from ..checks.task import CheckTask, ProfileTask
+from ..core.api_config import PUBLIC_WEBSITE_URL, resolve_api_base_url, validate_cloud_api_url
 from ..core.i18n import t
-from ..core.settings_keys import KEY_AI_BASE_URL, KEY_AI_MODEL, KEY_API_BASE_URL
+from ..core.layer_snapshot import build_layer_snapshot
+from ..core.models import Finding, LayerProfile, LayerSnapshot, RuleResult
+from ..core.settings_keys import (
+    KEY_AI_BASE_URL,
+    KEY_AI_CONSENTED_HOST,
+    KEY_AI_MODEL,
+    KEY_API_BASE_URL,
+)
 from ..fixes.apply_gpkg import apply_fixes_to_new_gpkg
 from ..fixes.models import ChangeLogEntry, FixPreviewItem
 from ..fixes.propose import propose_make_valid_fixes, propose_persian_cleanup_fixes
@@ -29,9 +53,11 @@ from ..report.builder import build_compliance_report
 from ..report.csv_report import write_csv
 from ..report.html_report import write_html
 from ..rules.defaults import default_geometry_rules, domain_pack_rules
+from ..rules.io import load_rules_file, save_rules_file
 from ..rules.model import Rule
 from .consent_dialog import ConsentDialog
 from .dock import GeoDoctorDock
+from .rule_editor_dialog import RuleEditorDialog
 from .state_banner import StateBanner
 
 PLUGIN_VERSION = "0.7.1"
@@ -53,59 +79,147 @@ class DockController:
         self.changelog: List[ChangeLogEntry] = []
         self.output_gpkg_path: str = ""
         self.manual_checks: List[dict] = []
+        self.last_export_path: str = ""
 
+        # Stepper state flags
+        self._data_done: bool = False
+        self._check_done: bool = False
+        self._rules_changed_since_check: bool = False
+
+        # Waiting-state context for device login
+        self._pending_user_code: str = ""
+        self._pending_verification_url: str = ""
+
+        # --- Data step ---
         data = dock.data_step
-        data.profile_btn.setEnabled(True)
-        data.profile_btn.setToolTip("")
-        data.apply_preset_btn.setEnabled(True)
-        data.apply_preset_btn.setToolTip("")
-        data.profile_btn.clicked.connect(self.run_profiling)
+        data.select_all_btn.clicked.connect(lambda: data.layer_list.selectAll())
+        data.select_none_btn.clicked.connect(lambda: data.layer_list.clearSelection())
+        data.search.textChanged.connect(self._filter_layer_list)
         data.apply_preset_btn.clicked.connect(self.apply_presets)
+        data.footer.backClicked.connect(lambda: None)   # first step — back is a no-op
+        data.footer.set_primary_enabled(True)
+        data.footer.primaryClicked.connect(self.run_profiling)
 
+        # --- Rules step ---
         rules = dock.rules_step
-        rules.add_rule_btn.setEnabled(True)
-        rules.add_rule_btn.setToolTip(self._t("Add default geometry rules for selected layers"))
-        rules.add_rule_btn.clicked.connect(self.add_default_rules)
+        rules.add_rule_btn.clicked.connect(self.add_rule)
+        rules.edit_rule_btn.clicked.connect(self.edit_rule)
+        rules.dup_rule_btn.clicked.connect(self.dup_rule)
+        rules.del_rule_btn.clicked.connect(self.delete_rule)
+        rules.import_btn.clicked.connect(self.import_rules)
+        rules.export_btn.clicked.connect(self.export_rules)
         rules.show_payload_btn.clicked.connect(self.show_ai_payload)
         rules.extract_btn.clicked.connect(self.extract_rules_with_ai)
         rules.approve_selected_btn.clicked.connect(self.activate_selected_ai_rules)
-        rules.rules_table.cellDoubleClicked.connect(self.toggle_rule_active)
+        rules.rules_table.cellDoubleClicked.connect(self._on_rules_table_double_click)
+        rules.footer.backClicked.connect(lambda: self._go_to_step(0))
+        rules.footer.primaryClicked.connect(lambda: self._go_to_step(2))
 
+        # --- Check step ---
         check = dock.check_step
-        check.run_btn.setEnabled(True)
-        check.run_btn.setToolTip("")
-        check.run_btn.clicked.connect(self.run_checks)
+        check.footer.primaryClicked.connect(self.run_checks)
+        check.footer.backClicked.connect(lambda: self._go_to_step(1))
+        check.zoom_btn.clicked.connect(self._zoom_selected_finding)
+        check.findings_table.itemSelectionChanged.connect(self._on_finding_selection)
         check.findings_table.cellDoubleClicked.connect(self.zoom_to_finding)
+        check.filter_edit.textChanged.connect(self._apply_findings_filter)
+        check.severity_filter.currentIndexChanged.connect(self._apply_findings_filter)
 
+        # --- Fix step ---
         fix = dock.fix_step
         fix.preview_persian_btn.clicked.connect(self.preview_persian_fixes)
         fix.preview_geom_btn.clicked.connect(self.preview_geometry_fixes)
+        fix.select_all_btn.clicked.connect(self._fix_select_all)
+        fix.select_none_btn.clicked.connect(self._fix_select_none)
         fix.browse_btn.clicked.connect(self.browse_output_gpkg)
-        fix.apply_btn.clicked.connect(self.apply_fixes)
+        fix.confirm.stateChanged.connect(self._update_apply_enabled)
+        fix.preview_table.itemChanged.connect(self._update_fix_counts)
+        fix.footer.primaryClicked.connect(self.apply_fixes)
+        fix.footer.backClicked.connect(lambda: self._go_to_step(2))
 
+        # --- Report step ---
         report = dock.report_step
         report.refresh_btn.clicked.connect(self.refresh_report_preview)
         report.html_btn.clicked.connect(self.export_html_report)
         report.csv_btn.clicked.connect(self.export_csv_report)
+        report.open_export_btn.clicked.connect(self._open_last_export)
+        report.footer.primaryClicked.connect(self.export_html_report)
+        report.footer.backClicked.connect(lambda: self._go_to_step(3))
 
-        settings = dock.settings_page
-        settings.save_ai_btn.clicked.connect(self.save_ai_settings)
-        settings.store_key_btn.clicked.connect(self.store_ai_api_key)
-        settings.save_api_btn.clicked.connect(self.save_api_settings)
+        # --- Settings ---
+        settings_page = dock.settings_page
+        settings_page.save_ai_btn.clicked.connect(self.save_ai_settings)
+        settings_page.store_key_btn.clicked.connect(self.store_ai_api_key)
+        settings_page.save_api_btn.clicked.connect(self.save_api_settings)
+        settings_page.sync_developer_visibility(QgsSettings())
         self._load_ai_settings_into_ui()
         self._load_api_settings_into_ui()
 
+        # --- Account ---
         account = dock.account_page
         account.login_btn.clicked.connect(self.device_code_login)
         account.refresh_btn.clicked.connect(self.refresh_account)
         account.logout_btn.clicked.connect(self.account_logout)
+        account.buy_btn.clicked.connect(
+            lambda: QDesktopServices.openUrl(QUrl(PUBLIC_WEBSITE_URL))
+        )
+        account.copy_code_btn.clicked.connect(self._copy_user_code)
+        account.open_browser_btn.clicked.connect(self._open_browser_for_code)
+        account.cancel_login_btn.clicked.connect(self._cancel_device_login)
         self.refresh_account()
 
-        dock.cancel_btn.clicked.connect(self.cancel_task)
+        # Status strip cancel
+        dock.status_strip.cancelRequested.connect(self.cancel_task)
+
+        self._update_stepper(0)
+
+    # ----- translation helper -----
 
     def _t(self, source: str, **kwargs) -> str:
         lang = getattr(self.dock, "_language", None)
-        return t(source, lang, **kwargs)
+        result = t(source, lang)
+        return result.format(**kwargs) if kwargs else result
+
+    def _lang(self) -> str:
+        return getattr(self.dock, "_language", "en") or "en"
+
+    def _relayout(self) -> None:
+        """Re-apply FA right-align after dynamic table/list updates."""
+        self.dock.set_layout_direction_for_language(self._lang())
+
+    # ----- navigation -----
+
+    def _go_to_step(self, index: int) -> None:
+        self.dock.show_workflow()
+        self.dock.tabs.setCurrentIndex(index)
+        self._update_stepper(index)
+
+    # ----- stepper state management -----
+
+    def _update_stepper(self, current: int) -> None:
+        done: List[int] = []
+        stale: List[int] = []
+        if self._data_done:
+            done.append(0)
+        if self._check_done and not self._rules_changed_since_check:
+            done.append(2)
+        if self._check_done and self._rules_changed_since_check:
+            stale.extend([2, 3, 4])
+        self.dock.stepper.set_states(current, done=done, stale=stale)
+
+    def _mark_rules_changed(self) -> None:
+        """Call after any rule list mutation to stale check/fix/report steps."""
+        self._rules_changed_since_check = True
+
+    # ----- layer list filter -----
+
+    def _filter_layer_list(self, text: str) -> None:
+        listing = self.dock.data_step.layer_list
+        needle = text.strip().lower()
+        for i in range(listing.count()):
+            item = listing.item(i)
+            if item is not None:
+                item.setHidden(bool(needle) and needle not in item.text().lower())
 
     # ----- selection helpers -----
 
@@ -122,7 +236,7 @@ class DockController:
     def _build_snapshots(self) -> List[LayerSnapshot]:
         layers = self.selected_vector_layers()
         if not layers:
-            raise ValueError(self.dock.tr("Select one or more vector layers in the Data step."))
+            raise ValueError(self._t("Select one or more vector layers in the Data step."))
         return [build_layer_snapshot(layer) for layer in layers]
 
     # ----- rules -----
@@ -130,7 +244,7 @@ class DockController:
     def apply_presets(self) -> None:
         layers = self.selected_vector_layers()
         if not layers:
-            self._error(self.dock.tr("Select vector layers first."))
+            self._error(self._t("Select vector layers first."))
             return
         pack = self.dock.data_step.domain_pack.currentData() or "custom"
         new_rules: List[Rule] = []
@@ -146,49 +260,184 @@ class DockController:
                 )
         self.rules = new_rules
         self._render_rules()
-        self.dock.tabs.setCurrentWidget(self.dock.rules_step)
+        self._mark_rules_changed()
+        self._go_to_step(1)
         self.dock.rules_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr(
+            self._t(
                 "Presets loaded. Inactive rules stay off until you enable them. "
                 "Attribute presets need matching field names."
             ),
         )
 
+    def add_rule(self) -> None:
+        dlg = RuleEditorDialog(self.dock, language=self._lang())
+        if dlg.exec_() == dlg.Accepted and dlg.result_rule:
+            self.rules.append(dlg.result_rule)
+            self._render_rules()
+            self._mark_rules_changed()
+
+    def edit_rule(self) -> None:
+        rule = self._selected_rule()
+        if rule is None:
+            self._error(self._t("Select a rule row first."))
+            return
+        dlg = RuleEditorDialog(self.dock, rule=rule, language=self._lang())
+        if dlg.exec_() == dlg.Accepted and dlg.result_rule:
+            for i, r in enumerate(self.rules):
+                if r.id == rule.id:
+                    self.rules[i] = dlg.result_rule
+                    break
+            self._render_rules()
+            self._mark_rules_changed()
+
+    def dup_rule(self) -> None:
+        rule = self._selected_rule()
+        if rule is None:
+            self._error(self._t("Select a rule row first."))
+            return
+        new_rule = dataclasses.replace(rule, id=f"dup-{uuid.uuid4().hex[:8]}")
+        self.rules.append(new_rule)
+        self._render_rules()
+        self._mark_rules_changed()
+
+    def delete_rule(self) -> None:
+        rule = self._selected_rule()
+        if rule is None:
+            self._error(self._t("Select a rule row first."))
+            return
+        self.rules = [r for r in self.rules if r.id != rule.id]
+        self._render_rules()
+        self._mark_rules_changed()
+
+    def import_rules(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self.dock, self._t("Import rule set"), "", "JSON (*.json)"
+        )
+        if not path:
+            return
+        try:
+            loaded_rules, loaded_manual = load_rules_file(path)
+        except Exception as exc:  # noqa: BLE001
+            self._error(str(exc))
+            return
+        # Merge by id — imported rules overwrite existing ones with the same id
+        merged: Dict[str, Rule] = {r.id: r for r in self.rules}
+        for rule in loaded_rules:
+            merged[rule.id] = rule
+        self.rules = list(merged.values())
+        # Merge manual checks
+        combined = {m["id"]: m for m in self.manual_checks}
+        combined.update({m["id"]: m for m in loaded_manual})
+        self.manual_checks = list(combined.values())
+        self._render_rules()
+        self._mark_rules_changed()
+        self.dock.rules_step.banner.show_state(
+            StateBanner.ROLE_INFO,
+            self._t("Imported {n} rules from {f}.").format(
+                n=len(loaded_rules), f=os.path.basename(path)
+            ),
+        )
+
+    def export_rules(self) -> None:
+        path, _filter = QFileDialog.getSaveFileName(
+            self.dock, self._t("Export rule set"), "", "JSON (*.json)"
+        )
+        if not path:
+            return
+        if not path.lower().endswith(".json"):
+            path += ".json"
+        pack = self.dock.data_step.domain_pack.currentData() or "custom"
+        try:
+            save_rules_file(path, self.rules, self.manual_checks, domain_pack=pack)
+        except Exception as exc:  # noqa: BLE001
+            self._error(str(exc))
+            return
+        self.dock.rules_step.banner.show_state(
+            StateBanner.ROLE_INFO,
+            self._t("Exported {n} rules to {f}.").format(
+                n=len(self.rules), f=os.path.basename(path)
+            ),
+        )
+
+    def _selected_rule(self) -> Optional[Rule]:
+        table = self.dock.rules_step.rules_table
+        rows = {idx.row() for idx in table.selectedIndexes()}
+        if not rows:
+            return None
+        row = min(rows)
+        item = table.item(row, 0)
+        if item is None:
+            return None
+        rule_id = item.data(Qt.UserRole)
+        return next((r for r in self.rules if r.id == rule_id), None)
+
     def add_default_rules(self) -> None:
+        """Add default geometry rules for selected layers (kept for backward compat)."""
         layers = self.selected_vector_layers()
         if not layers:
-            self._error(self.dock.tr("Select vector layers first."))
+            self._error(self._t("Select vector layers first."))
             return
         for layer in layers:
             snap = build_layer_snapshot(layer)
             self.rules.extend(
                 default_geometry_rules(layer.name(), snap.is_polygon, snap.is_line)
             )
-        # de-duplicate by id
         unique: Dict[str, Rule] = {r.id: r for r in self.rules}
         self.rules = list(unique.values())
         self._render_rules()
+        self._mark_rules_changed()
 
     def _render_rules(self) -> None:
+        """Render self.rules into the 7-column rules table."""
         table = self.dock.rules_step.rules_table
         table.setRowCount(0)
         for rule in self.rules:
             row = table.rowCount()
             table.insertRow(row)
-            active_item = QTableWidgetItem("yes" if rule.active else "no")
+            active_item = QTableWidgetItem(
+                self._t("yes") if rule.active else self._t("no")
+            )
             active_item.setData(Qt.UserRole, rule.id)
             table.setItem(row, 0, active_item)
             table.setItem(row, 1, QTableWidgetItem(rule.type))
-            table.setItem(row, 2, QTableWidgetItem(rule.target_layer))
-            table.setItem(row, 3, QTableWidgetItem(rule.severity))
-            table.setItem(row, 4, QTableWidgetItem(rule.origin))
-        manual_lines = []
-        for item in self.manual_checks:
-            manual_lines.append(
-                f"- {item.get('id')}: {item.get('source_clause')} ({item.get('note') or ''})"
-            )
+            table.setItem(row, 2, QTableWidgetItem(rule.target_layer or "*"))
+            # Short JSON for parameters column (col 3)
+            params_text = json.dumps(rule.parameters or {}, ensure_ascii=False)
+            if len(params_text) > 60:
+                params_text = params_text[:57] + "…"
+            table.setItem(row, 3, QTableWidgetItem(params_text))
+            table.setItem(row, 4, QTableWidgetItem(rule.severity))
+            table.setItem(row, 5, QTableWidgetItem(rule.origin))
+            table.setItem(row, 6, QTableWidgetItem(rule.source_clause or ""))
+        # Manual checks list
+        manual_lines = [
+            f"- {item.get('id')}: {item.get('source_clause')} ({item.get('note') or ''})"
+            for item in self.manual_checks
+        ]
         self.dock.rules_step.manual_list.setPlainText("\n".join(manual_lines))
+        self._relayout()
+
+    def _on_rules_table_double_click(self, row: int, column: int) -> None:
+        """Col 0 double-click toggles active; any other column opens edit dialog."""
+        if column == 0:
+            self.toggle_rule_active(row, column)
+        else:
+            item = self.dock.rules_step.rules_table.item(row, 0)
+            if item is None:
+                return
+            rule_id = item.data(Qt.UserRole)
+            rule = next((r for r in self.rules if r.id == rule_id), None)
+            if rule is None:
+                return
+            dlg = RuleEditorDialog(self.dock, rule=rule, language=self._lang())
+            if dlg.exec_() == dlg.Accepted and dlg.result_rule:
+                for i, r in enumerate(self.rules):
+                    if r.id == rule_id:
+                        self.rules[i] = dlg.result_rule
+                        break
+                self._render_rules()
+                self._mark_rules_changed()
 
     def toggle_rule_active(self, row: int, column: int) -> None:
         if column != 0:
@@ -202,12 +451,13 @@ class DockController:
                 rule.active = not rule.active
                 break
         self._render_rules()
+        self._mark_rules_changed()
 
     def activate_selected_ai_rules(self) -> None:
         table = self.dock.rules_step.rules_table
         rows = {idx.row() for idx in table.selectedIndexes()}
         if not rows:
-            self._error(self.dock.tr("Select AI-proposed rule rows first (then Activate)."))
+            self._error(self._t("Select AI-proposed rule rows first (then Activate)."))
             return
         changed = 0
         for row in rows:
@@ -220,9 +470,10 @@ class DockController:
                     rule.active = True
                     changed += 1
         self._render_rules()
+        self._mark_rules_changed()
         self.dock.rules_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr("Activated {n} AI-proposed rules.").format(n=changed),
+            self._t("Activated {n} AI-proposed rules.").format(n=changed),
         )
 
     def _selected_field_schema(self) -> List[Dict[str, str]]:
@@ -245,10 +496,12 @@ class DockController:
                 )
         return fields
 
+    # ----- AI settings -----
+
     def _ai_settings(self) -> tuple:
         settings = QgsSettings()
         base = str(settings.value(KEY_AI_BASE_URL, "") or "").strip()
-        model = str(settings.value(KEY_AI_MODEL, "gpt-4o-mini") or "gpt-4o-mini").strip()
+        model = str(settings.value(KEY_AI_MODEL, "") or "").strip()
         return base, model
 
     def _load_ai_settings_into_ui(self) -> None:
@@ -256,124 +509,44 @@ class DockController:
         self.dock.settings_page.ai_base_url.setText(base)
         self.dock.settings_page.ai_model.setText(model)
 
+    # ----- API helpers -----
+
     def _api_base_url(self) -> str:
-        return str(QgsSettings().value(KEY_API_BASE_URL, "") or "").strip()
+        return resolve_api_base_url(QgsSettings())
 
     def _api_client(self) -> GeoDoctorApiClient:
-        return GeoDoctorApiClient(self._api_base_url(), load_access_token())
+        base = self._api_base_url()
+        origin = stored_token_origin()
+        token = load_access_token(required_origin=base) if base else ""
+        return GeoDoctorApiClient(base, token, expected_origin=origin)
 
     def _load_api_settings_into_ui(self) -> None:
-        self.dock.settings_page.api_base_url.setText(self._api_base_url())
+        raw = str(QgsSettings().value(KEY_API_BASE_URL, "") or "").strip()
+        self.dock.settings_page.api_base_url.setText(raw)
 
     def save_api_settings(self) -> None:
         url = self.dock.settings_page.api_base_url.text().strip().rstrip("/")
+        err = validate_cloud_api_url(url)
+        if err:
+            self._error(err)
+            return
         QgsSettings().setValue(KEY_API_BASE_URL, url)
         self.iface.messageBar().pushMessage(
-            self.dock.tr("GeoDoctor AI"),
-            self.dock.tr("API base URL saved. Tokens stay in Auth Manager."),
+            self._t("GeoDoctor AI"),
+            self._t("API base URL saved. Tokens stay in Auth Manager."),
             level=Qgis.Info,
             duration=4,
         )
 
-    def device_code_login(self) -> None:
-        client = self._api_client()
-        account = self.dock.account_page
+    # ----- AI consent -----
 
-        def on_code(user_code: str, verification_url: str, expires_in: int) -> None:
-            account.user_code_label.setText(
-                self.dock.tr("User code: {code}\nOpen: {url}\nExpires in {sec}s").format(
-                    code=user_code, url=verification_url, sec=expires_in
-                )
-            )
-            account.status_label.setText(
-                self.dock.tr("Approve this code in the browser, then wait…")
-            )
+    def _consented_host(self) -> str:
+        return str(QgsSettings().value(KEY_AI_CONSENTED_HOST, "") or "").strip()
 
-        try:
-            token = run_device_login(
-                client,
-                client_name=f"QGIS-GeoDoctor/{PLUGIN_VERSION}",
-                on_user_code=on_code,
-            )
-            store_access_token(token)
-            account.user_code_label.setText("")
-            self.refresh_account()
-            self.iface.messageBar().pushMessage(
-                self.dock.tr("GeoDoctor AI"),
-                self.dock.tr("Signed in."),
-                level=Qgis.Success,
-                duration=4,
-            )
-        except ApiError as exc:
-            account.status_label.setText(str(exc))
-            self.iface.messageBar().pushMessage(
-                self.dock.tr("GeoDoctor AI"),
-                str(exc),
-                level=Qgis.Warning,
-                duration=8,
-            )
+    def _save_consented_host(self, host: str) -> None:
+        QgsSettings().setValue(KEY_AI_CONSENTED_HOST, host)
 
-    def refresh_account(self) -> None:
-        account = self.dock.account_page
-        token = load_access_token()
-        if not token:
-            account.status_label.setText(
-                self.dock.tr("Not signed in. Offline free features need no account.")
-            )
-            account.balance_label.setText(self.dock.tr("Credits balance: —"))
-            return
-        try:
-            me = self._api_client().me()
-            account.status_label.setText(
-                self.dock.tr("Signed in as {email}").format(email=me.get("email", "—"))
-            )
-            account.balance_label.setText(
-                self.dock.tr("Credits balance: {n}").format(n=me.get("credits_balance", "—"))
-            )
-        except ApiError as exc:
-            account.status_label.setText(str(exc))
-            account.balance_label.setText(self.dock.tr("Credits balance: —"))
-
-    def account_logout(self) -> None:
-        client = self._api_client()
-        try:
-            if load_access_token():
-                client.logout()
-        except ApiError:
-            pass
-        clear_access_token()
-        self.dock.account_page.user_code_label.setText("")
-        self.refresh_account()
-
-    def save_ai_settings(self) -> None:
-        settings = QgsSettings()
-        settings.setValue(KEY_AI_BASE_URL, self.dock.settings_page.ai_base_url.text().strip())
-        settings.setValue(KEY_AI_MODEL, self.dock.settings_page.ai_model.text().strip())
-        QMessageBox.information(
-            self.dock,
-            self.dock.tr("GeoDoctor AI"),
-            self.dock.tr("AI endpoint settings saved (URL/model only; keys stay in Auth Manager)."),
-        )
-
-    def store_ai_api_key(self) -> None:
-        key, ok = QInputDialog.getText(
-            self.dock,
-            self.dock.tr("Store API key"),
-            self.dock.tr("API key (stored with QgsAuthManager, not in plain settings):"),
-            QLineEdit.Password,
-        )
-        if not ok or not key.strip():
-            return
-        try:
-            store_api_key(key.strip())
-        except Exception as exc:  # noqa: BLE001
-            self._error(str(exc))
-            return
-        QMessageBox.information(
-            self.dock,
-            self.dock.tr("GeoDoctor AI"),
-            self.dock.tr("API key stored in QgsAuthManager."),
-        )
+    # ----- AI actions -----
 
     def show_ai_payload(self) -> None:
         try:
@@ -383,16 +556,18 @@ class DockController:
             return
         spec = self.dock.rules_step.spec_edit.toPlainText()
         if not spec.strip():
-            self._error(self.dock.tr("Paste a specification first."))
+            self._error(self._t("Paste a specification first."))
             return
+        base, _model = self._ai_settings()
         locale = self.dock.settings_page.language.currentData() or "en"
         payload = build_outbound_payload(spec, fields, locale)
-        base, _model = self._ai_settings()
+        host = ai_host(base) if base else self._t("(configure Base URL in Settings)")
         dialog = ConsentDialog(
-            base or "(configure Base URL in Settings)",
+            host,
             payload,
             self.dock,
             allow_send=False,
+            language=self._lang(),
         )
         dialog.exec_()
 
@@ -404,26 +579,34 @@ class DockController:
             return
         spec = self.dock.rules_step.spec_edit.toPlainText()
         if not spec.strip():
-            self._error(self.dock.tr("Paste a specification first."))
+            self._error(self._t("Paste a specification first."))
             return
         base, model = self._ai_settings()
         if not base:
-            self._error(self.dock.tr("Set AI Base URL in Settings first."))
+            self._error(self._t("Set AI Base URL in Settings first."))
             return
+        err = validate_ai_endpoint(base)
+        if err:
+            self._error(err)
+            return
+        host = ai_host(base)
         locale = self.dock.settings_page.language.currentData() or "en"
         payload = build_outbound_payload(spec, fields, locale)
-        consent = ConsentDialog(base, payload, self.dock)
-        if consent.exec_() != consent.Accepted:
-            self.dock.rules_step.banner.show_state(
-                StateBanner.ROLE_CANCELLED,
-                self.dock.tr("AI send cancelled — nothing left this computer."),
-            )
-            return
+        # Require (re-)consent whenever the host changes
+        if host != self._consented_host():
+            consent = ConsentDialog(host, payload, self.dock, language=self._lang())
+            if consent.exec_() != consent.Accepted:
+                self.dock.rules_step.banner.show_state(
+                    StateBanner.ROLE_CANCELLED,
+                    self._t("AI send cancelled — nothing left this computer."),
+                )
+                return
+            self._save_consented_host(host)
         api_key = load_api_key()
         provider = UserHttpAIProvider(base_url=base, model=model, api_key=api_key)
         self.dock.rules_step.banner.show_state(
             StateBanner.ROLE_LOADING,
-            self.dock.tr("Calling your AI provider…"),
+            self._t("Calling your AI provider…"),
         )
         QgsApplication.setOverrideCursor(Qt.WaitCursor)
         try:
@@ -434,7 +617,7 @@ class DockController:
             return
         except Exception as exc:  # noqa: BLE001
             QgsApplication.restoreOverrideCursor()
-            self._error(self.dock.tr("AI extraction failed: {e}").format(e=exc))
+            self._error(self._t("AI extraction failed: {e}").format(e=exc))
             return
         finally:
             try:
@@ -457,31 +640,34 @@ class DockController:
                 )
             )
         self.manual_checks = list(ruleset.get("manual_checks") or [])
-        # Merge by id
+        # Merge by id — AI rules overwrite any existing rule with the same id
         merged = {r.id: r for r in self.rules}
         for rule in new_rules:
             merged[rule.id] = rule
         self.rules = list(merged.values())
         self._render_rules()
+        self._mark_rules_changed()
         self.dock.rules_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr(
-                "AI proposed {n} inactive rules and {m} manual checks. Activate rules before Check."
+            self._t(
+                "AI proposed {n} inactive rules and {m} manual checks. "
+                "Activate rules before Check."
             ).format(n=len(new_rules), m=len(self.manual_checks)),
         )
 
-    # ----- tasks -----
+    # ----- task lifecycle -----
 
     def _set_busy(self, busy: bool, label: str = "") -> None:
-        self.dock.cancel_btn.setEnabled(busy)
-        self.dock.progress.setValue(0 if busy else self.dock.progress.value())
-        self.dock.progress.setFormat(label if busy else self.dock.tr("Idle"))
-        self.dock.data_step.profile_btn.setEnabled(not busy)
-        self.dock.check_step.run_btn.setEnabled(not busy)
+        if busy:
+            self.dock.status_strip.set_busy(label)
+        else:
+            self.dock.status_strip.set_idle()
 
     def cancel_task(self) -> None:
         if self._active_task is not None:
             self._active_task.cancel()
+
+    # ----- profiling -----
 
     def run_profiling(self) -> None:
         if self._active_task is not None:
@@ -492,11 +678,10 @@ class DockController:
             self._error(str(exc))
             return
         self._snapshots = snapshots
-        self._set_busy(True, self.dock.tr("Profiling…"))
+        self._set_busy(True, self._t("Profiling…"))
         self.dock.data_step.banner.show_state(
-            StateBanner.ROLE_LOADING, self.dock.tr("Profiling selected layers…")
+            StateBanner.ROLE_LOADING, self._t("Profiling selected layers…")
         )
-
         task = ProfileTask(
             snapshots,
             on_completed=self._on_profile_done,
@@ -504,34 +689,60 @@ class DockController:
             on_canceled=self._on_task_canceled,
         )
         self._active_task = task
-        task.progressChanged.connect(lambda p: self.dock.progress.setValue(int(p)))
+        task.progressChanged.connect(
+            lambda p: self.dock.status_strip.set_progress(int(p))
+        )
         QgsApplication.taskManager().addTask(task)
 
     def _on_profile_done(self, profiles: List[LayerProfile]) -> None:
         self._active_task = None
         self.profiles = profiles
+        self._data_done = True
         self._set_busy(False)
+
+        # Profile table: Layer | Geometry | CRS | Features
         table = self.dock.data_step.profile_table
         table.setRowCount(0)
         for profile in profiles:
             row = table.rowCount()
             table.insertRow(row)
             table.setItem(row, 0, QTableWidgetItem(profile.layer_name))
-            table.setItem(row, 1, QTableWidgetItem(profile.crs_authid))
-            table.setItem(row, 2, QTableWidgetItem(profile.geometry_type))
+            table.setItem(row, 1, QTableWidgetItem(profile.geometry_type))
+            table.setItem(row, 2, QTableWidgetItem(profile.crs_authid))
             table.setItem(row, 3, QTableWidgetItem(str(profile.feature_count)))
+
+        # Fields table: Layer | Field | Type | Nulls | Distinct
+        fields_table = self.dock.data_step.fields_table
+        fields_table.setRowCount(0)
+        for profile in profiles:
+            for fs in profile.field_stats:
+                frow = fields_table.rowCount()
+                fields_table.insertRow(frow)
+                fields_table.setItem(frow, 0, QTableWidgetItem(profile.layer_name))
+                fields_table.setItem(frow, 1, QTableWidgetItem(fs.name))
+                fields_table.setItem(frow, 2, QTableWidgetItem(fs.type_name))
+                fields_table.setItem(frow, 3, QTableWidgetItem(str(fs.null_count)))
+                fields_table.setItem(frow, 4, QTableWidgetItem(str(fs.distinct_count)))
+
+        self._relayout()
         self.dock.data_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr("Profiling complete. Field null/distinct stats computed in memory."),
+            self._t(
+                "Profiling complete. Field null/distinct stats computed in memory."
+            ),
         )
-        self.dock.progress.setFormat(self.dock.tr("Idle"))
+        self._update_stepper(0)
+        # Advance to rules step automatically
+        self._go_to_step(1)
+
+    # ----- checks -----
 
     def run_checks(self) -> None:
         if self._active_task is not None:
             return
         if not self.rules or not any(r.active for r in self.rules):
             self._error(
-                self.dock.tr(
+                self._t(
                     "No active rules. Use Data → Apply presets or Rules → Add rule first."
                 )
             )
@@ -542,9 +753,9 @@ class DockController:
             self._error(str(exc))
             return
         self._snapshots = snapshots
-        self._set_busy(True, self.dock.tr("Checking…"))
+        self._set_busy(True, self._t("Checking…"))
         self.dock.check_step.banner.show_state(
-            StateBanner.ROLE_LOADING, self.dock.tr("Running deterministic checks…")
+            StateBanner.ROLE_LOADING, self._t("Running deterministic checks…")
         )
         task = CheckTask(
             snapshots,
@@ -554,7 +765,9 @@ class DockController:
             on_canceled=self._on_task_canceled,
         )
         self._active_task = task
-        task.progressChanged.connect(lambda p: self.dock.progress.setValue(int(p)))
+        task.progressChanged.connect(
+            lambda p: self.dock.status_strip.set_progress(int(p))
+        )
         QgsApplication.taskManager().addTask(task)
 
     def _on_checks_done(self, results: List[RuleResult]) -> None:
@@ -563,19 +776,21 @@ class DockController:
         self.findings = []
         for result in results:
             self.findings.extend(result.findings)
+        self._check_done = True
+        self._rules_changed_since_check = False
         self._set_busy(False)
         self._render_findings()
         summary = summarize_results(results)
         self.dock.check_step.summary.setText(
-            self.dock.tr(
+            self._t(
                 "Summary: pass {pass} | fail {fail} | manual {manual_check} | not checked {not_checked}"
             ).format(**summary)
         )
         self.dock.check_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr("Checks finished. Double-click a finding to zoom."),
+            self._t("Checks finished. Double-click a finding to zoom."),
         )
-        self.dock.progress.setFormat(self.dock.tr("Idle"))
+        self._update_stepper(2)
         self.dock.tabs.setCurrentWidget(self.dock.check_step)
         self.refresh_report_preview()
 
@@ -591,11 +806,70 @@ class DockController:
             table.setItem(
                 row,
                 3,
-                QTableWidgetItem("" if finding.feature_id is None else str(finding.feature_id)),
+                QTableWidgetItem(
+                    "" if finding.feature_id is None else str(finding.feature_id)
+                ),
             )
             table.setItem(row, 4, QTableWidgetItem(str(finding.evidence.get("message", ""))))
             table.setItem(row, 5, QTableWidgetItem(finding.review_status))
             table.item(row, 0).setData(Qt.UserRole, finding)
+        self._relayout()
+
+    def _apply_findings_filter(self) -> None:
+        """Filter findings table rows by text and severity combo."""
+        table = self.dock.check_step.findings_table
+        text = self.dock.check_step.filter_edit.text().strip().lower()
+        severity = self.dock.check_step.severity_filter.currentData() or ""
+        for row in range(table.rowCount()):
+            show = True
+            if severity:
+                sev_item = table.item(row, 0)
+                if sev_item and sev_item.text() != severity:
+                    show = False
+            if show and text:
+                row_text = " ".join(
+                    table.item(row, col).text() if table.item(row, col) else ""
+                    for col in range(table.columnCount())
+                ).lower()
+                if text not in row_text:
+                    show = False
+            table.setRowHidden(row, not show)
+
+    def _on_finding_selection(self) -> None:
+        """Populate detail pane when a findings row is selected."""
+        table = self.dock.check_step.findings_table
+        rows = {idx.row() for idx in table.selectedIndexes()}
+        if not rows:
+            self.dock.check_step.detail.setPlainText("")
+            return
+        row = min(rows)
+        item = table.item(row, 0)
+        if item is None:
+            return
+        finding = item.data(Qt.UserRole)
+        if not isinstance(finding, Finding):
+            return
+        lines = [
+            f"rule_id: {finding.rule_id}",
+            f"rule_type: {finding.rule_type}",
+            f"layer: {finding.layer_name}",
+            f"feature_id: {finding.feature_id}",
+            f"severity: {finding.severity}",
+            f"review_status: {finding.review_status}",
+            "",
+        ]
+        for key, val in finding.evidence.items():
+            lines.append(f"{key}: {val}")
+        self.dock.check_step.detail.setPlainText("\n".join(lines))
+
+    def _zoom_selected_finding(self) -> None:
+        """Zoom button handler — zoom to the currently selected finding."""
+        table = self.dock.check_step.findings_table
+        rows = {idx.row() for idx in table.selectedIndexes()}
+        if not rows:
+            self._error(self._t("Select a finding row first."))
+            return
+        self.zoom_to_finding(min(rows), 0)
 
     def zoom_to_finding(self, row: int, _column: int) -> None:
         item = self.dock.check_step.findings_table.item(row, 0)
@@ -615,25 +889,23 @@ class DockController:
     def _on_task_failed(self, message: str) -> None:
         self._active_task = None
         self._set_busy(False)
-        self.dock.progress.setFormat(self.dock.tr("Idle"))
         self._error(message)
 
     def _on_task_canceled(self) -> None:
         self._active_task = None
         self._set_busy(False)
-        self.dock.progress.setFormat(self.dock.tr("Idle"))
         self.dock.check_step.banner.show_state(
             StateBanner.ROLE_CANCELLED,
-            self.dock.tr("Task cancelled. Partial results were discarded."),
+            self._t("Task cancelled. Partial results were discarded."),
         )
         self.dock.data_step.banner.show_state(
             StateBanner.ROLE_CANCELLED,
-            self.dock.tr("Task cancelled."),
+            self._t("Task cancelled."),
         )
 
     def _error(self, message: str) -> None:
         self.dock.check_step.banner.show_state(StateBanner.ROLE_ERROR, message)
-        QMessageBox.warning(self.dock, self.dock.tr("GeoDoctor AI"), message)
+        QMessageBox.warning(self.dock, self._t("GeoDoctor AI"), message)
 
     # ----- fixes -----
 
@@ -643,6 +915,64 @@ class DockController:
         snapshots = self._build_snapshots()
         self._snapshots = snapshots
         return snapshots
+
+    def _fix_select_all(self) -> None:
+        table = self.dock.fix_step.preview_table
+        table.blockSignals(True)
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            if item is not None:
+                item.setCheckState(Qt.Checked)
+                preview = item.data(Qt.UserRole)
+                if isinstance(preview, FixPreviewItem):
+                    preview.selected = True
+        table.blockSignals(False)
+        self._update_fix_counts()
+
+    def _fix_select_none(self) -> None:
+        table = self.dock.fix_step.preview_table
+        table.blockSignals(True)
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            if item is not None:
+                item.setCheckState(Qt.Unchecked)
+                preview = item.data(Qt.UserRole)
+                if isinstance(preview, FixPreviewItem):
+                    preview.selected = False
+        table.blockSignals(False)
+        self._update_fix_counts()
+
+    def _update_fix_counts(self, *_args) -> None:
+        table = self.dock.fix_step.preview_table
+        total = table.rowCount()
+        checked = sum(
+            1
+            for row in range(total)
+            if table.item(row, 0) is not None
+            and table.item(row, 0).checkState() == Qt.Checked
+        )
+        self.dock.fix_step.counts.setText(
+            self._t("Selected: {n} / {t}").format(n=checked, t=total)
+        )
+        self._update_apply_enabled()
+
+    def _update_apply_enabled(self, *_args) -> None:
+        table = self.dock.fix_step.preview_table
+        has_checked = any(
+            table.item(row, 0) is not None
+            and table.item(row, 0).checkState() == Qt.Checked
+            for row in range(table.rowCount())
+        )
+        confirmed = self.dock.fix_step.confirm.isChecked()
+        has_path = bool(self.output_gpkg_path)
+        enabled = has_checked and confirmed and has_path
+        self.dock.fix_step.footer.set_primary_enabled(
+            enabled,
+            "" if enabled
+            else self._t(
+                "Select rows, choose an output path, and confirm copy-only first."
+            ),
+        )
 
     def preview_persian_fixes(self) -> None:
         try:
@@ -655,7 +985,7 @@ class DockController:
         self.dock.tabs.setCurrentWidget(self.dock.fix_step)
         self.dock.fix_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr("Persian cleanup preview ready ({n} changes).").format(
+            self._t("Persian cleanup preview ready ({n} changes).").format(
                 n=len(self.fix_previews)
             ),
         )
@@ -667,20 +997,21 @@ class DockController:
             self._error(str(exc))
             return
         if not self.findings:
-            self._error(self.dock.tr("Run checks first to find invalid geometries."))
+            self._error(self._t("Run checks first to find invalid geometries."))
             return
         self.fix_previews = propose_make_valid_fixes(snapshots, self.findings)
         self._render_fix_previews()
         self.dock.tabs.setCurrentWidget(self.dock.fix_step)
         self.dock.fix_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr("makeValid preview ready ({n} geometries).").format(
+            self._t("Invalid geometry repair preview ready ({n} geometries).").format(
                 n=len(self.fix_previews)
             ),
         )
 
     def _render_fix_previews(self) -> None:
         table = self.dock.fix_step.preview_table
+        table.blockSignals(True)
         table.setRowCount(0)
         for item in self.fix_previews:
             row = table.rowCount()
@@ -701,11 +1032,14 @@ class DockController:
                 new_text = new_text[:80] + "…"
             table.setItem(row, 4, QTableWidgetItem(old_text))
             table.setItem(row, 5, QTableWidgetItem(new_text))
+        table.blockSignals(False)
+        self._update_fix_counts()
+        self._relayout()
 
     def browse_output_gpkg(self) -> None:
         path, _filter = QFileDialog.getSaveFileName(
             self.dock,
-            self.dock.tr("New GeoPackage for fixed copy"),
+            self._t("New GeoPackage for fixed copy"),
             "",
             "GeoPackage (*.gpkg)",
         )
@@ -715,9 +1049,8 @@ class DockController:
             path += ".gpkg"
         self.output_gpkg_path = path
         self.dock.fix_step._output_custom = True
-        self.dock.fix_step.output_path.setText(
-            self._t("Output: {p}", p=path)
-        )
+        self.dock.fix_step.output_path.setText(self._t("Output: {p}").format(p=path))
+        self._update_apply_enabled()
 
     def _sync_preview_selection(self) -> None:
         table = self.dock.fix_step.preview_table
@@ -731,19 +1064,47 @@ class DockController:
 
     def apply_fixes(self) -> None:
         if not self.dock.fix_step.confirm.isChecked():
-            self._error(self.dock.tr("Confirm that fixes will be applied to a COPY only."))
+            self._error(self._t("Confirm that fixes will be applied to a COPY only."))
             return
         if not self.output_gpkg_path:
-            self._error(self.dock.tr("Choose an output GeoPackage path first."))
-            return
-        self._sync_preview_selection()
-        selected = [f for f in self.fix_previews if f.selected]
-        if not selected:
-            self._error(self.dock.tr("No fixes selected."))
+            self._error(self._t("Choose an output GeoPackage path first."))
             return
         layers = self.selected_vector_layers()
         if not layers:
-            self._error(self.dock.tr("Select the source vector layers in the Data step."))
+            self._error(self._t("Select the source vector layers in the Data step."))
+            return
+        # Guard: never allow output to overwrite a source data provider file
+        norm_out = os.path.normcase(os.path.normpath(self.output_gpkg_path))
+        for layer in layers:
+            src_uri = layer.dataProvider().dataSourceUri().split("|")[0].strip()
+            if src_uri:
+                try:
+                    norm_src = os.path.normcase(os.path.normpath(src_uri))
+                    if norm_out == norm_src:
+                        self._error(
+                            self._t(
+                                "Output path is the same as a source layer. "
+                                "Choose a different output path."
+                            )
+                        )
+                        return
+                except (ValueError, OSError):
+                    pass
+        # Confirm overwrite if the output file already exists
+        if os.path.exists(self.output_gpkg_path):
+            reply = QMessageBox.question(
+                self.dock,
+                self._t("GeoDoctor AI"),
+                self._t("Output file already exists. Overwrite?"),
+                QMessageBox.Yes | QMessageBox.No,
+                QMessageBox.No,
+            )
+            if reply != QMessageBox.Yes:
+                return
+        self._sync_preview_selection()
+        selected = [f for f in self.fix_previews if f.selected]
+        if not selected:
+            self._error(self._t("No fixes selected."))
             return
         try:
             path, changelog = apply_fixes_to_new_gpkg(
@@ -756,15 +1117,25 @@ class DockController:
         self._render_changelog()
         self.dock.fix_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr("Wrote {n} changes to {p}. Source layer unchanged.").format(
+            self._t("Wrote {n} changes to {p}. Source layer unchanged.").format(
                 n=len(changelog), p=path
             ),
         )
-        QMessageBox.information(
+        # Offer to add the fixed copy to the project
+        reply = QMessageBox.question(
             self.dock,
-            self.dock.tr("GeoDoctor AI"),
-            self.dock.tr("Fixed copy saved to:\n{p}").format(p=path),
+            self._t("GeoDoctor AI"),
+            self._t("Fixed copy saved to:\n{p}\n\nAdd the fixed layer to the project?").format(
+                p=path
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
         )
+        if reply == QMessageBox.Yes:
+            layer_name = os.path.splitext(os.path.basename(path))[0]
+            QgsProject.instance().addMapLayer(
+                QgsVectorLayer(path, layer_name, "ogr")
+            )
 
     def _render_changelog(self) -> None:
         table = self.dock.fix_step.changelog
@@ -774,19 +1145,27 @@ class DockController:
             table.insertRow(row)
             table.setItem(row, 0, QTableWidgetItem(str(entry.feature_id)))
             table.setItem(row, 1, QTableWidgetItem(entry.field))
-            table.setItem(row, 2, QTableWidgetItem("" if entry.old_value is None else str(entry.old_value)[:80]))
-            table.setItem(row, 3, QTableWidgetItem("" if entry.new_value is None else str(entry.new_value)[:80]))
+            table.setItem(
+                row, 2,
+                QTableWidgetItem("" if entry.old_value is None else str(entry.old_value)[:80])
+            )
+            table.setItem(
+                row, 3,
+                QTableWidgetItem("" if entry.new_value is None else str(entry.new_value)[:80])
+            )
             table.setItem(row, 4, QTableWidgetItem(entry.rule))
             table.setItem(row, 5, QTableWidgetItem(entry.timestamp))
+        self._relayout()
 
     # ----- report -----
 
     def _current_report(self):
         if not self.rule_results:
-            raise ValueError(self.dock.tr("Run checks before exporting a report."))
-        datasets = []
-        for snap in self._snapshots:
-            datasets.append({"name": snap.layer_name, "crs": snap.crs_authid or "undefined"})
+            raise ValueError(self._t("Run checks before exporting a report."))
+        datasets = [
+            {"name": snap.layer_name, "crs": snap.crs_authid or "undefined"}
+            for snap in self._snapshots
+        ]
         return build_compliance_report(
             self.rule_results,
             self.rules,
@@ -796,28 +1175,46 @@ class DockController:
             datasets=datasets,
         )
 
+    def _build_meta_text(self) -> str:
+        """Return one-line meta string for the report meta label."""
+        import datetime
+        dataset_parts = [
+            f"{snap.layer_name} ({snap.crs_authid or '—'})"
+            for snap in self._snapshots
+        ]
+        date_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M")
+        return (
+            f"{self._t('Dataset')}: {', '.join(dataset_parts) or '—'}"
+            f" | QGIS {Qgis.QGIS_VERSION}"
+            f" | {self._t('Plugin')} {PLUGIN_VERSION}"
+            f" | {date_str}"
+        )
+
     def refresh_report_preview(self) -> None:
         try:
             report = self._current_report()
         except Exception as exc:  # noqa: BLE001
             self.dock.report_step.banner.show_state(StateBanner.ROLE_EMPTY, str(exc))
             return
+        self.dock.report_step.meta.setText(self._build_meta_text())
         table = self.dock.report_step.preview
         table.setRowCount(0)
         for row_data in report.rows:
             row = table.rowCount()
             table.insertRow(row)
             table.setItem(row, 0, QTableWidgetItem(row_data.requirement))
-            table.setItem(row, 1, QTableWidgetItem(row_data.status))
-            table.setItem(row, 2, QTableWidgetItem(row_data.evidence[:200]))
-            table.setItem(row, 3, QTableWidgetItem(row_data.affected_features))
+            table.setItem(row, 1, QTableWidgetItem(getattr(row_data, "source_clause", "") or ""))
+            table.setItem(row, 2, QTableWidgetItem(row_data.status))
+            table.setItem(row, 3, QTableWidgetItem(row_data.evidence[:200]))
+            table.setItem(row, 4, QTableWidgetItem(row_data.affected_features))
         score = "—" if report.score is None else str(report.score)
         self.dock.report_step.banner.show_state(
             StateBanner.ROLE_INFO,
-            self.dock.tr("Report ready. Score={score}. Not an official certification.").format(
+            self._t("Report ready. Score={score}. Not an official certification.").format(
                 score=score
             ),
         )
+        self._relayout()
 
     def export_html_report(self) -> None:
         try:
@@ -826,7 +1223,7 @@ class DockController:
             self._error(str(exc))
             return
         path, _filter = QFileDialog.getSaveFileName(
-            self.dock, self.dock.tr("Export HTML report"), "", "HTML (*.html)"
+            self.dock, self._t("Export HTML report"), "", "HTML (*.html)"
         )
         if not path:
             return
@@ -834,8 +1231,13 @@ class DockController:
             path += ".html"
         locale = "fa" if self.dock.settings_page.language.currentData() == "fa" else "en"
         write_html(path, report, locale=locale)
+        self.last_export_path = path
+        self.dock.report_step.export_path.setText(path)
+        self.dock.report_step.open_export_btn.setEnabled(True)
         QMessageBox.information(
-            self.dock, self.dock.tr("GeoDoctor AI"), self.dock.tr("Saved:\n{p}").format(p=path)
+            self.dock,
+            self._t("GeoDoctor AI"),
+            self._t("Saved:\n{p}").format(p=path),
         )
 
     def export_csv_report(self) -> None:
@@ -845,13 +1247,172 @@ class DockController:
             self._error(str(exc))
             return
         path, _filter = QFileDialog.getSaveFileName(
-            self.dock, self.dock.tr("Export CSV report"), "", "CSV (*.csv)"
+            self.dock, self._t("Export CSV report"), "", "CSV (*.csv)"
         )
         if not path:
             return
         if not path.lower().endswith(".csv"):
             path += ".csv"
         write_csv(path, report)
+        self.last_export_path = path
+        self.dock.report_step.export_path.setText(path)
+        self.dock.report_step.open_export_btn.setEnabled(True)
         QMessageBox.information(
-            self.dock, self.dock.tr("GeoDoctor AI"), self.dock.tr("Saved:\n{p}").format(p=path)
+            self.dock,
+            self._t("GeoDoctor AI"),
+            self._t("Saved:\n{p}").format(p=path),
+        )
+
+    def _open_last_export(self) -> None:
+        if self.last_export_path and os.path.exists(self.last_export_path):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(self.last_export_path))
+        else:
+            self._error(self._t("No exported file found."))
+
+    # ----- account -----
+
+    def device_code_login(self) -> None:
+        base = self._api_base_url()
+        if not base:
+            self._error(self._t("Cloud account services are not available yet."))
+            return
+        client = self._api_client()
+        account = self.dock.account_page
+
+        def on_code(user_code: str, verification_url: str, expires_in: int) -> None:
+            self._pending_user_code = user_code
+            self._pending_verification_url = verification_url
+            account.user_code_label.setText(
+                self._t(
+                    "User code: {code}\nOpen: {url}\nExpires in {sec}s"
+                ).format(code=user_code, url=verification_url, sec=expires_in)
+            )
+            account.status_label.setText(
+                self._t("Approve this code in the browser, then wait…")
+            )
+            account.set_waiting()
+
+        try:
+            token = run_device_login(
+                client,
+                client_name=f"QGIS-GeoDoctor/{PLUGIN_VERSION}",
+                on_user_code=on_code,
+            )
+            store_access_token(token, origin=base)
+            account.user_code_label.setText("")
+            account.set_signed_in()
+            self.refresh_account()
+            self.iface.messageBar().pushMessage(
+                self._t("GeoDoctor AI"),
+                self._t("Signed in."),
+                level=Qgis.Success,
+                duration=4,
+            )
+        except ApiError as exc:
+            account.status_label.setText(str(exc))
+            account.set_signed_out()
+            self.iface.messageBar().pushMessage(
+                self._t("GeoDoctor AI"),
+                str(exc),
+                level=Qgis.Warning,
+                duration=8,
+            )
+
+    def _copy_user_code(self) -> None:
+        if self._pending_user_code:
+            QApplication.clipboard().setText(self._pending_user_code)
+
+    def _open_browser_for_code(self) -> None:
+        if self._pending_verification_url:
+            QDesktopServices.openUrl(QUrl(self._pending_verification_url))
+
+    def _cancel_device_login(self) -> None:
+        # Device login is synchronous in the current implementation; just reset UI state.
+        self._pending_user_code = ""
+        self._pending_verification_url = ""
+        self.dock.account_page.set_signed_out()
+
+    def refresh_account(self) -> None:
+        account = self.dock.account_page
+        base = self._api_base_url()
+        if not base:
+            account.status_label.setText(
+                self._t("Cloud account services are not available yet.")
+            )
+            account.balance_label.setText(self._t("Credits balance: —"))
+            account.login_btn.setEnabled(False)
+            account.login_btn.setToolTip(self._t("API URL is not configured."))
+            account.set_signed_out()
+            return
+        account.login_btn.setEnabled(True)
+        account.login_btn.setToolTip("")
+        token = load_access_token(required_origin=base)
+        if not token:
+            account.status_label.setText(
+                self._t("Not signed in. Offline free features need no account.")
+            )
+            account.balance_label.setText(self._t("Credits balance: —"))
+            account.set_signed_out()
+            return
+        account.set_signed_in()
+        try:
+            me = self._api_client().me()
+            account.status_label.setText(
+                self._t("Signed in as {email}").format(email=me.get("email", "—"))
+            )
+            account.balance_label.setText(
+                self._t("Credits balance: {n}").format(n=me.get("credits_balance", "—"))
+            )
+        except ApiError as exc:
+            account.status_label.setText(str(exc))
+            account.balance_label.setText(self._t("Credits balance: —"))
+
+    def account_logout(self) -> None:
+        base = self._api_base_url()
+        try:
+            if base and load_access_token(required_origin=base):
+                self._api_client().logout()
+        except ApiError:
+            pass
+        clear_access_token()
+        self.dock.account_page.user_code_label.setText("")
+        self.dock.account_page.set_signed_out()
+        self.refresh_account()
+
+    def save_ai_settings(self) -> None:
+        base_url = self.dock.settings_page.ai_base_url.text().strip()
+        err = validate_ai_endpoint(base_url)
+        if err:
+            self._error(err)
+            return
+        settings = QgsSettings()
+        settings.setValue(KEY_AI_BASE_URL, base_url)
+        settings.setValue(KEY_AI_MODEL, self.dock.settings_page.ai_model.text().strip())
+        QMessageBox.information(
+            self.dock,
+            self._t("GeoDoctor AI"),
+            self._t(
+                "AI endpoint settings saved (URL/model only; keys stay in Auth Manager)."
+            ),
+        )
+
+    def store_ai_api_key(self) -> None:
+        key, ok = QInputDialog.getText(
+            self.dock,
+            self._t("Store API key"),
+            self._t("API key (stored securely by QGIS, not in plain settings):"),
+            QLineEdit.Password,
+        )
+        if not ok:
+            return
+        # Empty key is acceptable for local/self-hosted servers.
+        try:
+            store_api_key(key.strip())
+        except Exception as exc:  # noqa: BLE001
+            self._error(str(exc))
+            return
+        QMessageBox.information(
+            self.dock,
+            self._t("GeoDoctor AI"),
+            self._t("API key stored securely."),
         )

@@ -8,6 +8,9 @@ import ssl
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
+from urllib.parse import urlparse
+
+from ..core.api_config import api_origin, validate_cloud_api_url
 
 
 class ApiError(Exception):
@@ -18,21 +21,33 @@ class ApiError(Exception):
 
 
 class GeoDoctorApiClient:
-    def __init__(self, base_url: str, access_token: str = "", timeout: int = 30):
+    def __init__(
+        self,
+        base_url: str,
+        access_token: str = "",
+        timeout: int = 30,
+        *,
+        expected_origin: str = "",
+    ):
         self.base_url = (base_url or "").rstrip("/")
         self.access_token = access_token or ""
         self.timeout = timeout
+        self.expected_origin = (expected_origin or api_origin(self.base_url)).rstrip("/")
 
     def _url(self, path: str) -> str:
         if not self.base_url:
             raise ApiError(
-                "FILL_IN: set API base URL in Settings (https://YOUR_DOMAIN/api/v1)",
-                code="fill_in_api_url",
+                "Cloud account services are not available yet.",
+                code="api_unavailable",
             )
-        if "FILL_IN" in self.base_url:
+        err = validate_cloud_api_url(self.base_url)
+        if err:
+            raise ApiError(err, code="invalid_api_url")
+        origin = api_origin(self.base_url)
+        if self.expected_origin and origin and origin != self.expected_origin:
             raise ApiError(
-                "FILL_IN: replace placeholder API URL with your production HTTPS domain",
-                code="fill_in_api_url",
+                "API URL origin does not match the signed-in token origin.",
+                code="origin_mismatch",
             )
         return self.base_url + path
 
@@ -59,12 +74,22 @@ class GeoDoctorApiClient:
         ctx = ssl.create_default_context()
         try:
             with urllib.request.urlopen(req, timeout=self.timeout, context=ctx) as resp:
+                final_url = resp.geturl() if hasattr(resp, "geturl") else self.base_url
+                final_origin = api_origin(final_url)
+                request_origin = api_origin(self.base_url)
+                if auth and final_origin and request_origin and final_origin != request_origin:
+                    raise ApiError(
+                        "Refusing to send credentials to a different host after redirect.",
+                        code="redirect_blocked",
+                    )
                 raw = resp.read().decode("utf-8") if resp.length != 0 else ""
                 status = getattr(resp, "status", 200) or 200
                 if not raw:
                     return status, {}
                 parsed = json.loads(raw)
-                return status, parsed if isinstance(parsed) else {}
+                return status, parsed if isinstance(parsed, dict) else {}
+        except ApiError:
+            raise
         except urllib.error.HTTPError as e:
             raw = e.read().decode("utf-8", errors="replace")
             try:
