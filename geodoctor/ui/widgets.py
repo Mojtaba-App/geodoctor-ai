@@ -195,9 +195,9 @@ class ButtonRow(QWidget):
         if columns is not None:
             self._columns = max(1, columns)
         for index, btn in enumerate(self._buttons):
-            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+            # Do not call setWordWrap — absent on QPushButton in Qt5/QGIS 3.40.
+            btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             btn.setMinimumHeight(30)
-            btn.setWordWrap(True)
             row, col = divmod(index, self._columns)
             self._grid.addWidget(btn, row, col)
 
