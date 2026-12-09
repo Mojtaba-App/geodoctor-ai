@@ -66,12 +66,7 @@ class GeoDoctorPlugin:
         icon = QIcon(icon_path) if os.path.exists(icon_path) else QIcon()
 
         self.dock = GeoDoctorDock(self.iface.mainWindow())
-        apply_ui_font(
-            self._language,
-            self.vazirmatn_family,
-            self.dock,
-            en_family=self.en_font_family,
-        )
+        self._apply_dock_font()
         self.iface.addDockWidget(Qt.RightDockWidgetArea, self.dock)
         self.dock.hide()
         self.dock.set_layout_direction_for_language(self._language)
@@ -154,7 +149,21 @@ class GeoDoctorPlugin:
             return
         self.dock.show()
         self.dock.raise_()
+        self.dock.ensure_visible_on_screen()
         self._refresh_layers()
+
+    def _apply_dock_font(self) -> None:
+        if self.dock is None:
+            return
+        target = self.dock.widget() or self.dock
+        apply_ui_font(
+            self._language,
+            self.vazirmatn_family,
+            target,
+            en_family=self.en_font_family,
+        )
+        # Keep the dock shell itself in sync for floating title chrome.
+        self.dock.setFont(target.font())
 
     def set_language(self, language: str) -> None:
         lang = normalize_language(language)
@@ -166,14 +175,9 @@ class GeoDoctorPlugin:
         uninstall_translator(self.translator)
         self.translator = install_translator(lang)
         if self.dock is not None:
-            apply_ui_font(
-                lang,
-                self.vazirmatn_family,
-                self.dock,
-                en_family=self.en_font_family,
-            )
             self.dock.set_layout_direction_for_language(lang)
             self.dock.set_language(lang)
+            self._apply_dock_font()
             if self.controller is not None:
                 try:
                     self.controller.refresh_account()
@@ -189,6 +193,8 @@ class GeoDoctorPlugin:
     def _on_dock_visibility(self, visible: bool) -> None:
         if visible:
             self._refresh_layers()
+            if self.dock is not None:
+                self.dock.ensure_visible_on_screen()
 
     def _refresh_layers(self) -> None:
         if self.dock is None:

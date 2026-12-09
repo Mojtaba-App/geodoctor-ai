@@ -3,8 +3,9 @@
 
 from __future__ import annotations
 
-from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtCore import QRect, QSize, Qt
 from qgis.PyQt.QtWidgets import (
+    QApplication,
     QButtonGroup,
     QFrame,
     QHBoxLayout,
@@ -19,7 +20,14 @@ from qgis.PyQt.QtWidgets import (
 from qgis.gui import QgsDockWidget
 
 from ..core.i18n import normalize_language, resolve_ui_language, t
-from .icons import icon_account, icon_back, icon_help, icon_settings
+from .icons import (
+    icon_account,
+    icon_back,
+    icon_flag_gb,
+    icon_flag_ir,
+    icon_help,
+    icon_settings,
+)
 from .locale_layout import apply_locale_layout, mark_ltr
 from .steps import (
     AccountPage,
@@ -42,11 +50,15 @@ class GeoDoctorDock(QgsDockWidget):
         self.setObjectName("GeoDoctorDock")
         self._language = resolve_ui_language()
         self.on_language_change = None
+        self.on_step_request = None
+        self.setMinimumWidth(320)
+        self.setMinimumHeight(400)
 
         container = QWidget(self)
+        container.setObjectName("GeoDoctorDockContents")
         layout = QVBoxLayout(container)
-        layout.setContentsMargins(6, 6, 6, 6)
-        layout.setSpacing(6)
+        layout.setContentsMargins(5, 5, 5, 5)
+        layout.setSpacing(4)
 
         header = QHBoxLayout()
         header.setSpacing(4)
@@ -64,22 +76,27 @@ class GeoDoctorDock(QgsDockWidget):
         self.title_label.setStyleSheet("font-weight: 600;")
         header.addWidget(self.title_label, 1)
 
-        # Compact language switch (abbr) — immediate apply; Settings combo stays in sync.
+        # Compact language switch (flags) — immediate apply; Settings combo stays in sync.
         self.lang_switch = QFrame(self)
         self.lang_switch.setObjectName("geodoctorLangSwitch")
         mark_ltr(self.lang_switch)
         lang_row = QHBoxLayout(self.lang_switch)
         lang_row.setContentsMargins(2, 0, 2, 0)
-        lang_row.setSpacing(0)
+        lang_row.setSpacing(2)
         self.lang_fa_btn = QToolButton(self.lang_switch)
         self.lang_en_btn = QToolButton(self.lang_switch)
-        for btn, label in ((self.lang_fa_btn, "فا"), (self.lang_en_btn, "EN")):
-            btn.setText(label)
+        for btn, icon in (
+            (self.lang_fa_btn, icon_flag_ir()),
+            (self.lang_en_btn, icon_flag_gb()),
+        ):
+            btn.setIcon(icon)
+            btn.setText("")
             btn.setCheckable(True)
             btn.setAutoRaise(True)
-            btn.setToolButtonStyle(Qt.ToolButtonTextOnly)
+            btn.setToolButtonStyle(Qt.ToolButtonIconOnly)
             btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
-            btn.setMinimumWidth(28)
+            btn.setFixedSize(24, 20)
+            btn.setIconSize(QSize(16, 10))
             lang_row.addWidget(btn)
         self._lang_group = QButtonGroup(self)
         self._lang_group.setExclusive(True)
@@ -128,11 +145,13 @@ class GeoDoctorDock(QgsDockWidget):
         self.extra_stack.addWidget(self.help_page)
 
         self.body_stack = QStackedWidget(container)
+        self.body_stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.body_stack.addWidget(self.tabs)
         self.body_stack.addWidget(self.extra_stack)
         layout.addWidget(self.body_stack, 1)
 
         self.status_strip = StatusStrip(container)
+        self.status_strip.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
         layout.addWidget(self.status_strip)
 
         # Compatibility aliases used by older controller snippets
@@ -147,6 +166,8 @@ class GeoDoctorDock(QgsDockWidget):
         self.stepper.stepActivated.connect(self._on_stepper)
         self.settings_page.language.currentIndexChanged.connect(self._on_language_combo)
         self.settings_page.apply_lang_btn.clicked.connect(self._apply_language_from_settings)
+        self.topLevelChanged.connect(lambda _floating: self.ensure_visible_on_screen())
+        self.visibilityChanged.connect(self._on_visibility_changed)
 
         self.retranslate_ui()
 
@@ -186,8 +207,55 @@ class GeoDoctorDock(QgsDockWidget):
             self.set_language(lang)
 
     def _on_stepper(self, index: int) -> None:
+        if callable(self.on_step_request):
+            self.on_step_request(index)
+            return
         self.show_workflow()
         self.tabs.setCurrentIndex(index)
+
+    def _on_visibility_changed(self, visible: bool) -> None:
+        if visible:
+            self.ensure_visible_on_screen()
+
+    def ensure_visible_on_screen(self) -> None:
+        """Keep floating dock inside the usable screen (above the Windows taskbar)."""
+        if not self.isVisible():
+            return
+        app = QApplication.instance()
+        if app is None:
+            return
+
+        # Prefer the screen under the dock / main window.
+        center = self.mapToGlobal(self.rect().center())
+        screen = app.screenAt(center)
+        if screen is None and self.parentWidget() is not None:
+            parent_center = self.parentWidget().mapToGlobal(
+                self.parentWidget().rect().center()
+            )
+            screen = app.screenAt(parent_center)
+        if screen is None:
+            screen = app.primaryScreen()
+        if screen is None:
+            return
+
+        avail = screen.availableGeometry()
+        # Docked panels are managed by QGIS; only clamp floating windows.
+        if not self.isFloating():
+            # Still avoid absurd heights when the dock is tall on short screens.
+            if self.height() > avail.height():
+                self.setMaximumHeight(max(320, avail.height() - 8))
+            return
+
+        frame = self.frameGeometry() if hasattr(self, "frameGeometry") else self.geometry()
+        geo = QRect(frame)
+        if geo.width() > avail.width():
+            geo.setWidth(avail.width() - 8)
+        if geo.height() > avail.height():
+            geo.setHeight(avail.height() - 8)
+        x = min(max(geo.x(), avail.left()), avail.right() - geo.width() + 1)
+        y = min(max(geo.y(), avail.top()), avail.bottom() - geo.height() + 1)
+        geo.moveTo(x, y)
+        self.setGeometry(geo)
 
     def _show_extra(self, index: int) -> None:
         self.extra_stack.setCurrentIndex(index)

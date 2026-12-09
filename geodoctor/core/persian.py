@@ -110,6 +110,19 @@ def to_latin_digits(text: str) -> str:
     return "".join(mapping.get(ch, ch) for ch in text)
 
 
+def to_persian_digits(text: str) -> str:
+    mapping = _digit_maps("persian")
+    return "".join(mapping.get(ch, ch) for ch in text)
+
+
+def localize_ui_number(value: object, language: str) -> str:
+    """Format integers for UI: Persian digits when language is fa."""
+    text = str(value)
+    if (language or "").lower().startswith("fa"):
+        return to_persian_digits(text)
+    return to_latin_digits(text)
+
+
 def validate_jalali_date(value: object) -> Tuple[bool, str]:
     """Validate Jalali YYYY/MM/DD (also accepts -). Digits may be FA/AR/LA."""
     if value is None:

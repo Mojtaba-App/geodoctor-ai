@@ -11,6 +11,9 @@ from .settings_keys import KEY_UI_LANGUAGE
 
 ALLOWED_LANGUAGES = frozenset({"fa", "en"})
 
+# Compact dock UI (pt). Keep in sync with ButtonRow / StepFooter min heights.
+UI_POINT_SIZE = 9
+
 # Bundled UI fonts (OFL) — never touch the global QGIS application font beyond the dock.
 _FONT_CACHE: dict = {"fa": None, "en": None, "loaded": False}
 
@@ -163,15 +166,25 @@ def apply_ui_font(
     if widget is None:
         return
 
-    family = ui_font_family(language, vazirmatn_family, en_family)
-    point_size = 10
-    font = QFont(family, point_size) if family else QFont()
+    lang = normalize_language(language) or "en"
+    family = ui_font_family(lang, vazirmatn_family, en_family)
+    # Compact dock typography — readable in narrow side panels.
+    point_size = UI_POINT_SIZE
+    font = QFont()
     if family:
+        font = QFont(family, point_size)
         font.setStyleHint(QFont.SansSerif)
         font.setHintingPreference(QFont.PreferFullHinting)
+        # Force family via stylesheet so EN does not keep a prior FA face on children.
+        safe = family.replace("\\", "\\\\").replace('"', '\\"')
+        widget.setStyleSheet(
+            f'QWidget {{ font-family: "{safe}"; font-size: {point_size}pt; }}'
+        )
+    else:
+        widget.setStyleSheet("")
 
     widget.setFont(font)
-    # Propagate to children so labels/buttons/tables do not keep the system face.
+    # Propagate to children so labels/buttons/tables do not keep the previous face.
     if isinstance(widget, QWidget):
         for child in widget.findChildren(QWidget):
             child.setFont(font)

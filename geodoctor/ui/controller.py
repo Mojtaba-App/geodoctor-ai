@@ -6,10 +6,11 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import time
 import uuid
 from typing import Dict, List, Optional
 
-from qgis.PyQt.QtCore import Qt, QUrl
+from qgis.PyQt.QtCore import Qt, QTimer, QUrl
 from qgis.PyQt.QtGui import QDesktopServices
 from qgis.PyQt.QtWidgets import (
     QApplication,
@@ -21,13 +22,18 @@ from qgis.PyQt.QtWidgets import (
 )
 from qgis.core import Qgis, QgsApplication, QgsProject, QgsSettings, QgsVectorLayer
 
-from ..ai.auth_store import load_api_key, store_api_key
+from ..ai.auth_store import (
+    clear_authcfg_id,
+    get_authcfg_id,
+    get_session_api_key,
+    load_api_key,
+    store_api_key,
+)
 from ..ai.errors import ProviderError
 from ..ai.http_provider import UserHttpAIProvider
 from ..ai.prompt import build_outbound_payload
-from ..ai.url_policy import ai_host, validate_ai_endpoint
+from ..ai.url_policy import ai_host, is_localhost_endpoint, validate_ai_endpoint
 from ..api.client import ApiError, GeoDoctorApiClient
-from ..api.device_auth import run_device_login
 from ..api.token_store import (
     clear_access_token,
     load_access_token,
@@ -36,7 +42,14 @@ from ..api.token_store import (
 )
 from ..checks.runner import summarize_results
 from ..checks.task import CheckTask, ProfileTask
-from ..core.api_config import PUBLIC_WEBSITE_URL, resolve_api_base_url, validate_cloud_api_url
+from ..core.api_config import (
+    LOCAL_DEV_API_BASE_URL,
+    is_developer_mode,
+    resolve_api_base_url,
+    resolve_buy_credits_url,
+    resolve_verification_url,
+    validate_cloud_api_url,
+)
 from ..core.i18n import t
 from ..core.layer_snapshot import build_layer_snapshot
 from ..core.models import Finding, LayerProfile, LayerSnapshot, RuleResult
@@ -45,6 +58,7 @@ from ..core.settings_keys import (
     KEY_AI_CONSENTED_HOST,
     KEY_AI_MODEL,
     KEY_API_BASE_URL,
+    KEY_DEV_MODE,
 )
 from ..fixes.apply_gpkg import apply_fixes_to_new_gpkg
 from ..fixes.models import ChangeLogEntry, FixPreviewItem
@@ -59,6 +73,7 @@ from .consent_dialog import ConsentDialog
 from .dock import GeoDoctorDock
 from .rule_editor_dialog import RuleEditorDialog
 from .state_banner import StateBanner
+from . import step_gate
 
 PLUGIN_VERSION = "0.7.1"
 
@@ -84,17 +99,26 @@ class DockController:
         # Stepper state flags
         self._data_done: bool = False
         self._check_done: bool = False
+        self._fix_done: bool = False
         self._rules_changed_since_check: bool = False
 
-        # Waiting-state context for device login
+        # Waiting-state context for device login (non-blocking QTimer poll)
         self._pending_user_code: str = ""
         self._pending_verification_url: str = ""
+        self._device_code: str = ""
+        self._device_deadline: float = 0.0
+        self._device_cancel: bool = False
+        self._device_timer: Optional[QTimer] = None
+
+        # Stepper clicks go through gated navigation.
+        dock.on_step_request = self.request_step
 
         # --- Data step ---
         data = dock.data_step
         data.select_all_btn.clicked.connect(lambda: data.layer_list.selectAll())
         data.select_none_btn.clicked.connect(lambda: data.layer_list.clearSelection())
         data.search.textChanged.connect(self._filter_layer_list)
+        data.layer_list.itemSelectionChanged.connect(self._refresh_nav_gates)
         data.apply_preset_btn.clicked.connect(self.apply_presets)
         data.footer.backClicked.connect(lambda: None)   # first step — back is a no-op
         data.footer.set_primary_enabled(True)
@@ -112,13 +136,13 @@ class DockController:
         rules.extract_btn.clicked.connect(self.extract_rules_with_ai)
         rules.approve_selected_btn.clicked.connect(self.activate_selected_ai_rules)
         rules.rules_table.cellDoubleClicked.connect(self._on_rules_table_double_click)
-        rules.footer.backClicked.connect(lambda: self._go_to_step(0))
-        rules.footer.primaryClicked.connect(lambda: self._go_to_step(2))
+        rules.footer.backClicked.connect(lambda: self.request_step(0))
+        rules.footer.primaryClicked.connect(self._continue_from_rules)
 
         # --- Check step ---
         check = dock.check_step
         check.footer.primaryClicked.connect(self.run_checks)
-        check.footer.backClicked.connect(lambda: self._go_to_step(1))
+        check.footer.backClicked.connect(lambda: self.request_step(1))
         check.zoom_btn.clicked.connect(self._zoom_selected_finding)
         check.findings_table.itemSelectionChanged.connect(self._on_finding_selection)
         check.findings_table.cellDoubleClicked.connect(self.zoom_to_finding)
@@ -134,8 +158,8 @@ class DockController:
         fix.browse_btn.clicked.connect(self.browse_output_gpkg)
         fix.confirm.stateChanged.connect(self._update_apply_enabled)
         fix.preview_table.itemChanged.connect(self._update_fix_counts)
-        fix.footer.primaryClicked.connect(self.apply_fixes)
-        fix.footer.backClicked.connect(lambda: self._go_to_step(2))
+        fix.footer.primaryClicked.connect(self._fix_primary)
+        fix.footer.backClicked.connect(lambda: self.request_step(2))
 
         # --- Report step ---
         report = dock.report_step
@@ -144,13 +168,15 @@ class DockController:
         report.csv_btn.clicked.connect(self.export_csv_report)
         report.open_export_btn.clicked.connect(self._open_last_export)
         report.footer.primaryClicked.connect(self.export_html_report)
-        report.footer.backClicked.connect(lambda: self._go_to_step(3))
+        report.footer.backClicked.connect(lambda: self.request_step(3))
 
         # --- Settings ---
         settings_page = dock.settings_page
         settings_page.save_ai_btn.clicked.connect(self.save_ai_settings)
         settings_page.store_key_btn.clicked.connect(self.store_ai_api_key)
+        settings_page.test_ai_btn.clicked.connect(self.test_ai_connection)
         settings_page.save_api_btn.clicked.connect(self.save_api_settings)
+        settings_page.dev_mode_cb.toggled.connect(self._on_developer_mode_toggled)
         settings_page.sync_developer_visibility(QgsSettings())
         self._load_ai_settings_into_ui()
         self._load_api_settings_into_ui()
@@ -160,9 +186,7 @@ class DockController:
         account.login_btn.clicked.connect(self.device_code_login)
         account.refresh_btn.clicked.connect(self.refresh_account)
         account.logout_btn.clicked.connect(self.account_logout)
-        account.buy_btn.clicked.connect(
-            lambda: QDesktopServices.openUrl(QUrl(PUBLIC_WEBSITE_URL))
-        )
+        account.buy_btn.clicked.connect(self._open_buy_credits)
         account.copy_code_btn.clicked.connect(self._copy_user_code)
         account.open_browser_btn.clicked.connect(self._open_browser_for_code)
         account.cancel_login_btn.clicked.connect(self._cancel_device_login)
@@ -172,6 +196,7 @@ class DockController:
         dock.status_strip.cancelRequested.connect(self.cancel_task)
 
         self._update_stepper(0)
+        self._refresh_nav_gates()
 
     # ----- translation helper -----
 
@@ -189,27 +214,128 @@ class DockController:
 
     # ----- navigation -----
 
+    def _rules_ready(self) -> bool:
+        return step_gate.rules_ready(self.rules)
+
+    def _max_step(self) -> int:
+        return step_gate.max_reachable_step(
+            data_done=self._data_done,
+            rules_ok=self._rules_ready(),
+            check_done=self._check_done,
+            rules_stale=self._rules_changed_since_check,
+            fix_done=self._fix_done,
+        )
+
+    def request_step(self, index: int) -> None:
+        """Open a workflow step only if prior steps are complete."""
+        max_index = self._max_step()
+        allowed, target = step_gate.clamp_step(index, max_index)
+        if not allowed:
+            reasons = {
+                1: self._t("Complete Data first: select layers and run Profile & continue."),
+                2: self._t("Complete Rules first: enable at least one active rule."),
+                3: self._t("Complete Check first: run checks successfully."),
+                4: self._t("Complete Fix first: apply selected fixes or continue without fixes."),
+            }
+            self._error(reasons.get(index, self._t("Complete the previous step first.")))
+            target = max_index
+        self._go_to_step(target)
+
     def _go_to_step(self, index: int) -> None:
+        max_index = self._max_step()
+        index = max(0, min(index, max_index))
         self.dock.show_workflow()
         self.dock.tabs.setCurrentIndex(index)
         self._update_stepper(index)
+        self._refresh_nav_gates()
+
+    def _continue_from_rules(self) -> None:
+        if not self._data_done:
+            self._error(self._t("Complete Data first: select layers and run Profile & continue."))
+            return
+        if not self._rules_ready():
+            self._error(
+                self._t(
+                    "Enable at least one active rule before continuing to Check."
+                )
+            )
+            return
+        if not self.selected_vector_layers():
+            self._error(self._t("Select one or more vector layers in the Data step."))
+            return
+        self._go_to_step(2)
+
+    def _fix_primary(self) -> None:
+        self._sync_preview_selection()
+        selected = [f for f in self.fix_previews if f.selected]
+        if selected:
+            self.apply_fixes()
+            return
+        if not self._check_done or self._rules_changed_since_check:
+            self._error(self._t("Complete Check first: run checks successfully."))
+            return
+        reply = QMessageBox.question(
+            self.dock,
+            self._t("GeoDoctor AI"),
+            self._t(
+                "No fixes selected. Continue to Report without writing a GeoPackage copy?"
+            ),
+            QMessageBox.Yes | QMessageBox.No,
+            QMessageBox.No,
+        )
+        if reply != QMessageBox.Yes:
+            return
+        self._fix_done = True
+        self._go_to_step(4)
 
     # ----- stepper state management -----
 
     def _update_stepper(self, current: int) -> None:
-        done: List[int] = []
-        stale: List[int] = []
-        if self._data_done:
-            done.append(0)
-        if self._check_done and not self._rules_changed_since_check:
-            done.append(2)
-        if self._check_done and self._rules_changed_since_check:
-            stale.extend([2, 3, 4])
-        self.dock.stepper.set_states(current, done=done, stale=stale)
+        done = step_gate.done_steps(
+            data_done=self._data_done,
+            rules_ok=self._rules_ready(),
+            check_done=self._check_done,
+            rules_stale=self._rules_changed_since_check,
+            fix_done=self._fix_done,
+        )
+        stale = step_gate.stale_steps(
+            check_done=self._check_done,
+            rules_stale=self._rules_changed_since_check,
+        )
+        blocked = step_gate.blocked_steps(self._max_step())
+        self.dock.stepper.set_states(
+            current, done=done, stale=stale, blocked=blocked
+        )
+
+    def _refresh_nav_gates(self) -> None:
+        """Enable/disable primary actions from current completion state."""
+        data = self.dock.data_step
+        has_layers = bool(self.selected_vector_layers())
+        data.footer.set_primary_enabled(
+            has_layers,
+            self._t("Select one or more vector layers in the Data step."),
+        )
+        rules = self.dock.rules_step
+        rules_ok = self._rules_ready() and self._data_done and has_layers
+        rules.footer.set_primary_enabled(
+            rules_ok,
+            self._t("Enable at least one active rule before continuing to Check."),
+        )
+        check = self.dock.check_step
+        check.footer.set_primary_enabled(
+            self._data_done and rules_ok,
+            self._t("Complete Data and Rules before running checks."),
+        )
+        # Keep Fix apply gate from existing confirm/path logic.
+        self._update_apply_enabled()
+        current = self.dock.tabs.currentIndex()
+        self._update_stepper(current)
 
     def _mark_rules_changed(self) -> None:
         """Call after any rule list mutation to stale check/fix/report steps."""
         self._rules_changed_since_check = True
+        self._fix_done = False
+        self._refresh_nav_gates()
 
     # ----- layer list filter -----
 
@@ -245,6 +371,11 @@ class DockController:
         layers = self.selected_vector_layers()
         if not layers:
             self._error(self._t("Select vector layers first."))
+            return
+        if not self._data_done:
+            self._error(
+                self._t("Complete Data first: select layers and run Profile & continue.")
+            )
             return
         pack = self.dock.data_step.domain_pack.currentData() or "custom"
         new_rules: List[Rule] = []
@@ -417,6 +548,7 @@ class DockController:
         ]
         self.dock.rules_step.manual_list.setPlainText("\n".join(manual_lines))
         self._relayout()
+        self._refresh_nav_gates()
 
     def _on_rules_table_double_click(self, row: int, column: int) -> None:
         """Col 0 double-click toggles active; any other column opens edit dialog."""
@@ -525,18 +657,49 @@ class DockController:
         self.dock.settings_page.api_base_url.setText(raw)
 
     def save_api_settings(self) -> None:
+        settings = QgsSettings()
+        if not is_developer_mode(settings):
+            self._error(self._t("Developer mode is required to override the cloud API URL."))
+            return
         url = self.dock.settings_page.api_base_url.text().strip().rstrip("/")
+        if not url:
+            url = LOCAL_DEV_API_BASE_URL
+            self.dock.settings_page.api_base_url.setText(url)
         err = validate_cloud_api_url(url)
         if err:
             self._error(err)
             return
-        QgsSettings().setValue(KEY_API_BASE_URL, url)
+        settings.setValue(KEY_API_BASE_URL, url)
+        self.refresh_account()
         self.iface.messageBar().pushMessage(
             self._t("GeoDoctor AI"),
             self._t("API base URL saved. Tokens stay in Auth Manager."),
             level=Qgis.Info,
             duration=4,
         )
+
+    def _on_developer_mode_toggled(self, checked: bool) -> None:
+        settings = QgsSettings()
+        settings.setValue(KEY_DEV_MODE, bool(checked))
+        page = self.dock.settings_page
+        page.dev_group.setVisible(bool(checked))
+        if checked:
+            current = str(settings.value(KEY_API_BASE_URL, "") or "").strip()
+            if not current:
+                settings.setValue(KEY_API_BASE_URL, LOCAL_DEV_API_BASE_URL)
+                page.api_base_url.setText(LOCAL_DEV_API_BASE_URL)
+            elif not page.api_base_url.text().strip():
+                page.api_base_url.setText(current)
+            self.iface.messageBar().pushMessage(
+                self._t("GeoDoctor AI"),
+                self._t("Local cloud API enabled. Account sign-in can use the local web server."),
+                level=Qgis.Info,
+                duration=5,
+            )
+        self.refresh_account()
+
+    def _open_buy_credits(self) -> None:
+        QDesktopServices.openUrl(QUrl(resolve_buy_credits_url(QgsSettings())))
 
     # ----- AI consent -----
 
@@ -585,6 +748,9 @@ class DockController:
         if not base:
             self._error(self._t("Set AI Base URL in Settings first."))
             return
+        if not model:
+            self._error(self._t("Set AI model name in Settings first."))
+            return
         err = validate_ai_endpoint(base)
         if err:
             self._error(err)
@@ -603,7 +769,11 @@ class DockController:
                 return
             self._save_consented_host(host)
         api_key = load_api_key()
-        provider = UserHttpAIProvider(base_url=base, model=model, api_key=api_key)
+        try:
+            provider = UserHttpAIProvider(base_url=base, model=model, api_key=api_key)
+        except ValueError as exc:
+            self._error(str(exc))
+            return
         self.dock.rules_step.banner.show_state(
             StateBanner.ROLE_LOADING,
             self._t("Calling your AI provider…"),
@@ -612,30 +782,37 @@ class DockController:
         try:
             ruleset = provider.extract_rules(spec, fields, locale)
         except ProviderError as exc:
-            QgsApplication.restoreOverrideCursor()
             self._error(str(exc))
             return
         except Exception as exc:  # noqa: BLE001
-            QgsApplication.restoreOverrideCursor()
             self._error(self._t("AI extraction failed: {e}").format(e=exc))
             return
         finally:
-            try:
-                QgsApplication.restoreOverrideCursor()
-            except Exception:
-                pass
+            QgsApplication.restoreOverrideCursor()
 
         new_rules: List[Rule] = []
         for item in ruleset.get("rules") or []:
+            if not isinstance(item, dict):
+                continue
+            rule_id = str(item.get("id") or "").strip()
+            rule_type = str(item.get("type") or "").strip()
+            if not rule_id or not rule_type:
+                continue
+            target = item.get("target") or {}
+            layer = "*"
+            if isinstance(target, dict):
+                layer = str(target.get("layer") or "*")
             new_rules.append(
                 Rule(
-                    id=item["id"],
-                    type=item["type"],
+                    id=rule_id,
+                    type=rule_type,
                     active=False,
-                    severity=item.get("severity", "error"),
-                    target_layer=(item.get("target") or {}).get("layer", "*"),
-                    parameters=item.get("parameters") or {},
-                    source_clause=item.get("source_clause") or "",
+                    severity=str(item.get("severity") or "error"),
+                    target_layer=layer,
+                    parameters=item.get("parameters")
+                    if isinstance(item.get("parameters"), dict)
+                    else {},
+                    source_clause=str(item.get("source_clause") or ""),
                     origin="ai_proposed",
                 )
             )
@@ -731,7 +908,7 @@ class DockController:
                 "Profiling complete. Field null/distinct stats computed in memory."
             ),
         )
-        self._update_stepper(0)
+        self._refresh_nav_gates()
         # Advance to rules step automatically
         self._go_to_step(1)
 
@@ -739,6 +916,11 @@ class DockController:
 
     def run_checks(self) -> None:
         if self._active_task is not None:
+            return
+        if not self._data_done:
+            self._error(
+                self._t("Complete Data first: select layers and run Profile & continue.")
+            )
             return
         if not self.rules or not any(r.active for r in self.rules):
             self._error(
@@ -777,6 +959,7 @@ class DockController:
         for result in results:
             self.findings.extend(result.findings)
         self._check_done = True
+        self._fix_done = False
         self._rules_changed_since_check = False
         self._set_busy(False)
         self._render_findings()
@@ -790,9 +973,9 @@ class DockController:
             StateBanner.ROLE_INFO,
             self._t("Checks finished. Double-click a finding to zoom."),
         )
-        self._update_stepper(2)
-        self.dock.tabs.setCurrentWidget(self.dock.check_step)
         self.refresh_report_preview()
+        # Unlock Fix and move forward once checks are fresh.
+        self._go_to_step(3)
 
     def _render_findings(self) -> None:
         table = self.dock.check_step.findings_table
@@ -957,22 +1140,33 @@ class DockController:
         self._update_apply_enabled()
 
     def _update_apply_enabled(self, *_args) -> None:
+        if not self._check_done or self._rules_changed_since_check:
+            self.dock.fix_step.footer.set_primary_enabled(
+                False,
+                self._t("Complete Check first: run checks successfully."),
+            )
+            return
         table = self.dock.fix_step.preview_table
         has_checked = any(
             table.item(row, 0) is not None
             and table.item(row, 0).checkState() == Qt.Checked
             for row in range(table.rowCount())
         )
-        confirmed = self.dock.fix_step.confirm.isChecked()
-        has_path = bool(self.output_gpkg_path)
-        enabled = has_checked and confirmed and has_path
-        self.dock.fix_step.footer.set_primary_enabled(
-            enabled,
-            "" if enabled
-            else self._t(
-                "Select rows, choose an output path, and confirm copy-only first."
-            ),
-        )
+        if has_checked:
+            confirmed = self.dock.fix_step.confirm.isChecked()
+            has_path = bool(self.output_gpkg_path)
+            enabled = confirmed and has_path
+            self.dock.fix_step.footer.set_primary_enabled(
+                enabled,
+                ""
+                if enabled
+                else self._t(
+                    "Select rows, choose an output path, and confirm copy-only first."
+                ),
+            )
+            return
+        # No rows selected → primary means continue to Report (with confirm dialog).
+        self.dock.fix_step.footer.set_primary_enabled(True)
 
     def preview_persian_fixes(self) -> None:
         try:
@@ -1114,6 +1308,7 @@ class DockController:
             self._error(str(exc))
             return
         self.changelog = changelog
+        self._fix_done = True
         self._render_changelog()
         self.dock.fix_step.banner.show_state(
             StateBanner.ROLE_INFO,
@@ -1136,6 +1331,7 @@ class DockController:
             QgsProject.instance().addMapLayer(
                 QgsVectorLayer(path, layer_name, "ogr")
             )
+        self._go_to_step(4)
 
     def _render_changelog(self) -> None:
         table = self.dock.fix_step.changelog
@@ -1217,6 +1413,11 @@ class DockController:
         self._relayout()
 
     def export_html_report(self) -> None:
+        if not self._fix_done or not self._check_done or self._rules_changed_since_check:
+            self._error(
+                self._t("Complete Fix first: apply selected fixes or continue without fixes.")
+            )
+            return
         try:
             report = self._current_report()
         except Exception as exc:  # noqa: BLE001
@@ -1241,6 +1442,11 @@ class DockController:
         )
 
     def export_csv_report(self) -> None:
+        if not self._fix_done or not self._check_done or self._rules_changed_since_check:
+            self._error(
+                self._t("Complete Fix first: apply selected fixes or continue without fixes.")
+            )
+            return
         try:
             report = self._current_report()
         except Exception as exc:  # noqa: BLE001
@@ -1276,61 +1482,145 @@ class DockController:
         if not base:
             self._error(self._t("Cloud account services are not available yet."))
             return
-        client = self._api_client()
+        if self._device_timer is not None and self._device_timer.isActive():
+            return
         account = self.dock.account_page
-
-        def on_code(user_code: str, verification_url: str, expires_in: int) -> None:
-            self._pending_user_code = user_code
-            self._pending_verification_url = verification_url
-            account.user_code_label.setText(
-                self._t(
-                    "User code: {code}\nOpen: {url}\nExpires in {sec}s"
-                ).format(code=user_code, url=verification_url, sec=expires_in)
-            )
-            account.status_label.setText(
-                self._t("Approve this code in the browser, then wait…")
-            )
-            account.set_waiting()
-
+        client = self._api_client()
         try:
-            token = run_device_login(
-                client,
-                client_name=f"QGIS-GeoDoctor/{PLUGIN_VERSION}",
-                on_user_code=on_code,
-            )
-            store_access_token(token, origin=base)
-            account.user_code_label.setText("")
-            account.set_signed_in()
-            self.refresh_account()
-            self.iface.messageBar().pushMessage(
-                self._t("GeoDoctor AI"),
-                self._t("Signed in."),
-                level=Qgis.Success,
-                duration=4,
-            )
+            issued = client.create_device_code(f"QGIS-GeoDoctor/{PLUGIN_VERSION}")
         except ApiError as exc:
             account.status_label.setText(str(exc))
             account.set_signed_out()
+            self.refresh_account()
             self.iface.messageBar().pushMessage(
                 self._t("GeoDoctor AI"),
                 str(exc),
                 level=Qgis.Warning,
                 duration=8,
             )
+            return
+
+        user_code = str(issued.get("user_code") or "")
+        verification = resolve_verification_url(
+            str(issued.get("verification_url") or "/device"),
+            base,
+        )
+        if not verification:
+            self._error(self._t("Device verification URL is missing or unsafe."))
+            return
+        expires_in = int(issued.get("expires_in") or 600)
+        interval = max(2, int(issued.get("interval") or 3))
+        self._device_code = str(issued.get("device_code") or "")
+        self._pending_user_code = user_code
+        self._pending_verification_url = verification
+        self._device_deadline = time.time() + expires_in
+        self._device_cancel = False
+        account.user_code_label.setText(
+            self._t(
+                "User code: {code}\nOpen: {url}\nExpires in {sec}s"
+            ).format(code=user_code, url=verification, sec=expires_in)
+        )
+        account.status_label.setText(
+            self._t("Approve this code in the browser, then wait…")
+        )
+        account.set_waiting()
+        self._device_timer = QTimer(self.dock)
+        self._device_timer.setInterval(interval * 1000)
+        self._device_timer.timeout.connect(self._on_device_poll_tick)
+        self._device_timer.start()
+
+    def _stop_device_timer(self) -> None:
+        if self._device_timer is not None:
+            self._device_timer.stop()
+            try:
+                self._device_timer.timeout.disconnect(self._on_device_poll_tick)
+            except (TypeError, RuntimeError):
+                pass
+            self._device_timer.deleteLater()
+            self._device_timer = None
+        self._device_code = ""
+        self._device_deadline = 0.0
+
+    def _on_device_poll_tick(self) -> None:
+        account = self.dock.account_page
+        if self._device_cancel:
+            self._stop_device_timer()
+            self._pending_user_code = ""
+            self._pending_verification_url = ""
+            account.set_signed_out()
+            self.refresh_account()
+            return
+        if time.time() >= self._device_deadline:
+            self._stop_device_timer()
+            account.status_label.setText(self._t("Device code expired"))
+            account.set_signed_out()
+            self.refresh_account()
+            self.iface.messageBar().pushMessage(
+                self._t("GeoDoctor AI"),
+                self._t("Device code expired"),
+                level=Qgis.Warning,
+                duration=8,
+            )
+            return
+        base = self._api_base_url()
+        if not base or not self._device_code:
+            self._stop_device_timer()
+            account.set_signed_out()
+            self.refresh_account()
+            return
+        try:
+            status, data = self._api_client().poll_device_code(self._device_code)
+        except ApiError as exc:
+            self._stop_device_timer()
+            account.status_label.setText(str(exc))
+            account.set_signed_out()
+            self.refresh_account()
+            self.iface.messageBar().pushMessage(
+                self._t("GeoDoctor AI"),
+                str(exc),
+                level=Qgis.Warning,
+                duration=8,
+            )
+            return
+        if status == 202 or data.get("status") == "pending":
+            return
+        token = str(data.get("access_token") or "")
+        self._stop_device_timer()
+        if not token:
+            account.status_label.setText(self._t("Empty token"))
+            account.set_signed_out()
+            self.refresh_account()
+            return
+        store_access_token(token, origin=base)
+        self._pending_user_code = ""
+        self._pending_verification_url = ""
+        account.user_code_label.setText("")
+        account.set_signed_in()
+        self.refresh_account()
+        self.iface.messageBar().pushMessage(
+            self._t("GeoDoctor AI"),
+            self._t("Signed in."),
+            level=Qgis.Success,
+            duration=4,
+        )
 
     def _copy_user_code(self) -> None:
         if self._pending_user_code:
             QApplication.clipboard().setText(self._pending_user_code)
 
     def _open_browser_for_code(self) -> None:
-        if self._pending_verification_url:
-            QDesktopServices.openUrl(QUrl(self._pending_verification_url))
+        raw = self._pending_verification_url or ""
+        url = resolve_verification_url(raw, self._api_base_url())
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
 
     def _cancel_device_login(self) -> None:
-        # Device login is synchronous in the current implementation; just reset UI state.
+        self._device_cancel = True
+        self._stop_device_timer()
         self._pending_user_code = ""
         self._pending_verification_url = ""
         self.dock.account_page.set_signed_out()
+        self.refresh_account()
 
     def refresh_account(self) -> None:
         account = self.dock.account_page
@@ -1349,7 +1639,7 @@ class DockController:
         token = load_access_token(required_origin=base)
         if not token:
             account.status_label.setText(
-                self._t("Not signed in. Offline free features need no account.")
+                self._t("Not signed in. Free offline features work without an account.")
             )
             account.balance_label.setText(self._t("Credits balance: —"))
             account.set_signed_out()
@@ -1381,13 +1671,22 @@ class DockController:
 
     def save_ai_settings(self) -> None:
         base_url = self.dock.settings_page.ai_base_url.text().strip()
+        model = self.dock.settings_page.ai_model.text().strip()
         err = validate_ai_endpoint(base_url)
         if err:
             self._error(err)
             return
+        if base_url and not model:
+            self._error(self._t("Set AI model name in Settings first."))
+            return
         settings = QgsSettings()
         settings.setValue(KEY_AI_BASE_URL, base_url)
-        settings.setValue(KEY_AI_MODEL, self.dock.settings_page.ai_model.text().strip())
+        settings.setValue(KEY_AI_MODEL, model)
+        # Host change invalidates prior consent.
+        if base_url:
+            host = ai_host(base_url)
+            if host != self._consented_host():
+                self._save_consented_host("")
         QMessageBox.information(
             self.dock,
             self._t("GeoDoctor AI"),
@@ -1400,19 +1699,123 @@ class DockController:
         key, ok = QInputDialog.getText(
             self.dock,
             self._t("Store API key"),
-            self._t("API key (stored securely by QGIS, not in plain settings):"),
+            self._t(
+                "API key (saved by QGIS Authentication, not in plain settings):\n\n"
+                "Tip: Permanent save → QGIS menu Settings → Options → Authentication "
+                "(unlock if asked) → then store the key here again."
+            ),
             QLineEdit.Password,
         )
         if not ok:
             return
-        # Empty key is acceptable for local/self-hosted servers.
+        key = key.strip()
+        if not key and not is_localhost_endpoint(
+            self.dock.settings_page.ai_base_url.text().strip()
+        ):
+            self._error(self._t("Paste your API key first (empty key only for localhost)."))
+            return
+        auth_warning = ""
         try:
-            store_api_key(key.strip())
+            cfg_id = store_api_key(key)
         except Exception as exc:  # noqa: BLE001
+            # store_api_key still keeps a session key before raising in several paths.
+            if key and get_session_api_key() == key:
+                auth_warning = str(exc)
+                cfg_id = ""
+            else:
+                self._error(
+                    self._t("Could not store API key securely: {e}").format(e=exc)
+                )
+                return
+        if key and load_api_key() != key:
+            self._error(
+                self._t(
+                    "Key was not saved. Unlock QGIS → Options → Authentication, then store again."
+                )
+            )
+            return
+        if cfg_id:
+            msg = self._t("API key saved. You can run Test connection.")
+        else:
+            msg = self._t(
+                "Key works only until QGIS closes. "
+                "For permanent save: unlock Options → Authentication, then store again."
+            )
+            if auth_warning:
+                msg = msg + "\n\n" + auth_warning
+        QMessageBox.information(self.dock, self._t("GeoDoctor AI"), msg)
+
+    def test_ai_connection(self) -> None:
+        """Probe the configured provider without sending specification text."""
+        base_url = self.dock.settings_page.ai_base_url.text().strip()
+        model = self.dock.settings_page.ai_model.text().strip()
+        if not base_url:
+            self._error(self._t("Set AI Base URL in Settings first."))
+            return
+        if not model:
+            self._error(self._t("Set AI model name in Settings first."))
+            return
+        err = validate_ai_endpoint(base_url)
+        if err:
+            self._error(err)
+            return
+        # Persist URL/model before probing so extract uses the same values.
+        settings = QgsSettings()
+        settings.setValue(KEY_AI_BASE_URL, base_url)
+        settings.setValue(KEY_AI_MODEL, model)
+        api_key = load_api_key(settings)
+        local = is_localhost_endpoint(base_url)
+        if not api_key and not local:
+            # If a dangling authcfg id remains with no readable/session key, guide clearly.
+            if get_authcfg_id(settings):
+                clear_authcfg_id(settings)
+                self._error(
+                    self._t("Saved key reference was invalid. Store the API key again, then retest.")
+                )
+            else:
+                self._error(
+                    self._t("This host needs an API key. Store it securely, then retest.")
+                )
+            return
+        try:
+            provider = UserHttpAIProvider(
+                base_url=base_url,
+                model=model,
+                api_key=api_key,
+                timeout_ms=20000,
+            )
+        except ValueError as exc:
             self._error(str(exc))
             return
-        QMessageBox.information(
-            self.dock,
-            self._t("GeoDoctor AI"),
-            self._t("API key stored securely."),
-        )
+        QgsApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            result = provider.test_connection()
+        except ProviderError as exc:
+            detail = str(exc)
+            auth_needed = any(
+                token in detail
+                for token in (
+                    "401",
+                    "403",
+                    "Unauthorized",
+                    "requires authentication",
+                    "Host requires authentication",
+                )
+            )
+            if auth_needed:
+                detail = self._t("Host rejected the key. Store a valid API key, then retest.")
+            self._error(detail)
+            return
+        except Exception as exc:  # noqa: BLE001
+            self._error(self._t("AI connection test failed: {e}").format(e=exc))
+            return
+        finally:
+            QgsApplication.restoreOverrideCursor()
+        from ..ai.connection_summary import format_connection_ok
+
+        message = format_connection_ok(result, self._lang(), self._t)
+        if not api_key:
+            message += "\n\n" + self._t(
+                "No API key is stored (OK for many local servers)."
+            )
+        QMessageBox.information(self.dock, self._t("GeoDoctor AI"), message)

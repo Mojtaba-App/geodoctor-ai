@@ -25,6 +25,22 @@ class I18nTests(unittest.TestCase):
         self.assertIn("Settings", FA)
         self.assertEqual(t("Credits balance: {n}", "fa", n=12), "مانده اعتبار: 12")
 
+    def test_updated_copy_present(self):
+        self.assertIn(
+            "Choose vector layers, then profile them before checks.",
+            FA,
+        )
+        self.assertEqual(
+            t("Test connection", "fa"),
+            "تست اتصال",
+        )
+        fa_privacy = t(
+            "Nothing is sent over the network until you review the payload and allow it once. "
+            "If you change the AI host, you must consent again.",
+            "fa",
+        )
+        self.assertIn("رضایت", fa_privacy)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,8 @@ servers:
       host:
         default: example.ir
         description: Production host (domain not purchased yet)
+  - url: http://127.0.0.1:8765/api/v1
+    description: Local development only (loopback HTTP; never expose publicly)
 tags:
   - name: auth
   - name: account

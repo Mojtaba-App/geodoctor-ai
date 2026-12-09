@@ -28,6 +28,12 @@ class UrlPolicyTests(unittest.TestCase):
     def test_cloud_fill_in_rejected(self):
         self.assertIsNotNone(validate_cloud_api_url("https://FILL_IN_DOMAIN.ir/api/v1"))
 
+    def test_cloud_http_loopback_ok(self):
+        self.assertIsNone(validate_cloud_api_url("http://127.0.0.1:8765/api/v1"))
+
+    def test_cloud_http_remote_rejected(self):
+        self.assertIsNotNone(validate_cloud_api_url("http://example.com/api/v1"))
+
 
 class RulesIoTests(unittest.TestCase):
     def test_roundtrip(self):

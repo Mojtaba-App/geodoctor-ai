@@ -21,6 +21,7 @@ from qgis.PyQt.QtWidgets import (
     QSizePolicy,
     QSplitter,
     QTableWidget,
+    QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
@@ -28,10 +29,24 @@ from qgis.PyQt.QtWidgets import (
 from ..core.api_config import is_developer_mode
 from ..core.i18n import resolve_ui_language, t
 from .bidi import ui_text
-from .icons import icon_apply, icon_zoom
-from .locale_layout import mark_centered, mark_ltr, wrap_rich_text
+from .icons import (
+    icon_apply,
+    icon_key,
+    icon_section_about,
+    icon_section_ai,
+    icon_section_language,
+    icon_section_privacy,
+    icon_step_check,
+    icon_step_data,
+    icon_step_fix,
+    icon_step_report,
+    icon_step_rules,
+    icon_zoom,
+)
+from .locale_layout import mark_centered, mark_ltr, mark_rich_text_locale, wrap_rich_text
 from .state_banner import StateBanner
 from .widgets import ButtonRow, StepChrome, StepFooter, configure_data_table
+from ..core.persian import localize_ui_number
 
 
 def _ltr(widget) -> None:
@@ -47,13 +62,36 @@ def _btn(source: str, language: str) -> str:
     return _tr(source, language, button=True)
 
 
-def _section_heading(parent: QWidget) -> QLabel:
-    """Plain section title — avoids QGroupBox title-over-content painting bugs."""
-    label = QLabel(parent)
-    label.setObjectName("geodoctorSectionHeading")
-    label.setWordWrap(True)
-    label.setStyleSheet("font-weight: 600; margin-top: 4px; margin-bottom: 2px;")
-    return label
+def _step_title(number: int, name_key: str, language: str) -> str:
+    return f"{localize_ui_number(number, language)} · {_tr(name_key, language)}"
+
+
+class _SectionHeading(QWidget):
+    """Icon + bold title row (avoids QGroupBox title-over-content bugs)."""
+
+    def __init__(self, parent: QWidget = None, icon=None):
+        super().__init__(parent)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 2, 0, 1)
+        row.setSpacing(6)
+        self._icon = QLabel(self)
+        self._icon.setFixedSize(16, 16)
+        self._icon.setScaledContents(True)
+        if icon is not None and not icon.isNull():
+            self._icon.setPixmap(icon.pixmap(16, 16))
+        self._text = QLabel(self)
+        self._text.setObjectName("geodoctorSectionHeading")
+        self._text.setWordWrap(True)
+        self._text.setStyleSheet("font-weight: 600;")
+        row.addWidget(self._icon, 0, Qt.AlignTop)
+        row.addWidget(self._text, 1)
+
+    def setText(self, text: str) -> None:  # noqa: N802 — Qt-style API
+        self._text.setText(text)
+
+
+def _section_heading(parent: QWidget, icon=None) -> _SectionHeading:
+    return _SectionHeading(parent, icon=icon)
 
 
 def _section_frame(parent: QWidget) -> QFrame:
@@ -63,13 +101,94 @@ def _section_frame(parent: QWidget) -> QFrame:
     return frame
 
 
+# Soft, slim scrollbar that stays readable on light and dark QGIS themes.
+_SCROLL_STYLE = """
+QScrollArea#geodoctorScroll {
+    background: transparent;
+    border: none;
+}
+QScrollArea#geodoctorScroll > QWidget > QWidget {
+    background: transparent;
+}
+QScrollBar:vertical {
+    background: transparent;
+    width: 10px;
+    margin: 2px 1px 2px 0;
+    border: none;
+}
+QScrollBar::handle:vertical {
+    background: rgba(120, 120, 120, 0.45);
+    min-height: 28px;
+    border-radius: 5px;
+}
+QScrollBar::handle:vertical:hover {
+    background: rgba(100, 100, 100, 0.7);
+}
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:vertical {
+    height: 0;
+    border: none;
+    background: none;
+}
+QScrollBar::add-page:vertical,
+QScrollBar::sub-page:vertical {
+    background: transparent;
+}
+"""
+
+
+def _make_scroll_area(parent: QWidget) -> QScrollArea:
+    """Soft vertical scroller for dock pages (footer/chrome stay outside)."""
+    scroll = QScrollArea(parent)
+    scroll.setObjectName("geodoctorScroll")
+    scroll.setWidgetResizable(True)
+    scroll.setFrameShape(QFrame.NoFrame)
+    scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+    scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+    scroll.setAlignment(Qt.AlignTop | Qt.AlignLeft)
+    scroll.setStyleSheet(_SCROLL_STYLE)
+    return scroll
+
+
+def _prepare_scroll_body(body: QWidget, layout: QVBoxLayout) -> None:
+    """Size content by its natural height so the outer QScrollArea can scroll."""
+    body.setObjectName("geodoctorStepBody")
+    # Minimum (not Expanding): height follows contents → scrollbar when clipped.
+    body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+    layout.setAlignment(Qt.AlignTop)
+
+
+def _begin_step_shell(page: QWidget):
+    """Sticky chrome + scrollable body + sticky banner/footer."""
+    outer = QVBoxLayout(page)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(4)
+    chrome = StepChrome(page)
+    chrome.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+    outer.addWidget(chrome)
+    scroll = _make_scroll_area(page)
+    body = QWidget(scroll)
+    body_l = QVBoxLayout(body)
+    body_l.setContentsMargins(2, 2, 8, 12)
+    body_l.setSpacing(6)
+    _prepare_scroll_body(body, body_l)
+    scroll.setWidget(body)
+    outer.addWidget(scroll, 1)
+    banner = StateBanner(page)
+    banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+    outer.addWidget(banner)
+    footer = StepFooter(page)
+    footer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
+    outer.addWidget(footer)
+    return chrome, body_l, banner, footer
+
+
 class DataStep(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._lang = resolve_ui_language()
-        root = QVBoxLayout(self)
-        self.chrome = StepChrome(self)
-        root.addWidget(self.chrome)
+        self.chrome, root, self.banner, self.footer = _begin_step_shell(self)
 
         self.search = QLineEdit(self)
         root.addWidget(self.search)
@@ -81,6 +200,7 @@ class DataStep(QWidget):
 
         self.layer_list = QListWidget(self)
         self.layer_list.setSelectionMode(QListWidget.MultiSelection)
+        self.layer_list.setMinimumHeight(110)
         root.addWidget(self.layer_list, 1)
         self.empty_layers = QLabel(self)
         self.empty_layers.setWordWrap(True)
@@ -101,27 +221,28 @@ class DataStep(QWidget):
         split = QSplitter(Qt.Vertical, self)
         self.profile_table = QTableWidget(0, 4, self)
         configure_data_table(self.profile_table)
+        self.profile_table.setMinimumHeight(96)
         self.fields_table = QTableWidget(0, 5, self)
         configure_data_table(self.fields_table)
+        self.fields_table.setMinimumHeight(96)
         split.addWidget(self.profile_table)
         split.addWidget(self.fields_table)
         split.setStretchFactor(0, 1)
         split.setStretchFactor(1, 1)
+        split.setMinimumHeight(180)
         root.addWidget(split, 2)
-
-        self.banner = StateBanner(self)
-        root.addWidget(self.banner)
-        self.footer = StepFooter(self)
-        root.addWidget(self.footer)
         self.retranslate_ui(self._lang)
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
         tr = lambda s: _tr(s, self._lang)
         btn = lambda s: _btn(s, self._lang)
-        self.chrome.title.setText(tr("1 · Data"))
-        self.chrome.hint.setText(tr("Select layers to profile and check."))
+        self.chrome.set_icon(icon_step_data())
+        self.chrome.title.setText(_step_title(1, "Data", self._lang))
+        self.chrome.hint.setText(tr("Choose vector layers, then profile them before checks."))
+        self.chrome.set_tip(tr("Tip · Data: select vector layers, then Profile & continue."))
         self.search.setPlaceholderText(tr("Search layers…"))
+        self.search.setToolTip(tr("Tip · Data: select vector layers, then Profile & continue."))
         self.select_all_btn.setText(btn("Select all"))
         self.select_none_btn.setText(btn("Select none"))
         self.empty_layers.setText(tr("This project has no vector layers yet."))
@@ -164,13 +285,10 @@ class RulesStep(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._lang = resolve_ui_language()
-        root = QVBoxLayout(self)
-        root.setSpacing(10)
-        self.chrome = StepChrome(self)
-        root.addWidget(self.chrome)
+        self.chrome, root, self.banner, self.footer = _begin_step_shell(self)
 
         # Vertical stack with plain headings (no QGroupBox titles — they collide in RTL).
-        self.manual_heading_label = _section_heading(self)
+        self.manual_heading_label = _section_heading(self, icon=icon_step_rules())
         root.addWidget(self.manual_heading_label)
         self.manual_box = _section_frame(self)
         manual_l = QVBoxLayout(self.manual_box)
@@ -197,14 +315,14 @@ class RulesStep(QWidget):
         manual_l.addWidget(self.manual_actions)
         root.addWidget(self.manual_box)
 
-        self.ai_heading_label = _section_heading(self)
+        self.ai_heading_label = _section_heading(self, icon=icon_section_ai())
         root.addWidget(self.ai_heading_label)
         self.ai_box = _section_frame(self)
         ai_l = QVBoxLayout(self.ai_box)
         ai_l.setContentsMargins(10, 10, 10, 10)
         ai_l.setSpacing(8)
         self.spec_edit = QPlainTextEdit(self)
-        self.spec_edit.setMinimumHeight(100)
+        self.spec_edit.setMinimumHeight(96)
         ai_l.addWidget(self.spec_edit, 1)
         self.show_payload_btn = QPushButton(self)
         self.extract_btn = QPushButton(self)
@@ -218,6 +336,7 @@ class RulesStep(QWidget):
 
         self.rules_table = QTableWidget(0, 7, self)
         configure_data_table(self.rules_table)
+        self.rules_table.setMinimumHeight(130)
         root.addWidget(self.rules_table, 2)
 
         self.manual_heading = QLabel()
@@ -225,23 +344,21 @@ class RulesStep(QWidget):
         root.addWidget(self.manual_heading)
         self.manual_list = QPlainTextEdit(self)
         self.manual_list.setReadOnly(True)
-        self.manual_list.setMaximumHeight(90)
+        self.manual_list.setMinimumHeight(64)
+        self.manual_list.setMaximumHeight(100)
         root.addWidget(self.manual_list)
-
-        self.banner = StateBanner(self)
-        root.addWidget(self.banner)
-        self.footer = StepFooter(self)
-        root.addWidget(self.footer)
         self.retranslate_ui(self._lang)
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
         tr = lambda s: _tr(s, self._lang)
         btn = lambda s: _btn(s, self._lang)
-        self.chrome.title.setText(tr("2 · Rules"))
+        self.chrome.set_icon(icon_step_rules())
+        self.chrome.title.setText(_step_title(2, "Rules", self._lang))
         self.chrome.hint.setText(
-            tr("Configure rules manually, or paste a specification for optional AI extraction.")
+            tr("Add offline rules yourself, or optionally extract from a specification with your AI.")
         )
+        self.chrome.set_tip(tr("Tip · Rules: enable at least one active rule (manual or AI)."))
         self.manual_heading_label.setText(tr("Manual rules (offline)"))
         self.ai_heading_label.setText(tr("Extract from specification"))
         self.add_rule_btn.setText(btn("Add rule"))
@@ -271,21 +388,22 @@ class RulesStep(QWidget):
         self.banner.show_state(
             StateBanner.ROLE_INFO,
             tr(
-                "Manual rules work offline. AI proposals stay inactive until you activate them. "
-                "Configure your own AI endpoint in Settings."
+                "Manual rules work offline. AI suggestions stay off until you activate them. "
+                "Set your own AI endpoint in Settings — nothing is sent without consent."
             ),
             self._lang,
         )
         self.footer.retranslate(btn("Back"), btn("Continue to Check"))
+        self.footer.primary_btn.setToolTip(
+            tr("Requires at least one active rule and a completed Data profile.")
+        )
 
 
 class CheckStep(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._lang = resolve_ui_language()
-        root = QVBoxLayout(self)
-        self.chrome = StepChrome(self)
-        root.addWidget(self.chrome)
+        self.chrome, root, self.banner, self.footer = _begin_step_shell(self)
 
         filter_row = QHBoxLayout()
         self.filter_edit = QLineEdit(self)
@@ -301,6 +419,7 @@ class CheckStep(QWidget):
         split = QSplitter(Qt.Vertical, self)
         self.findings_table = QTableWidget(0, 6, self)
         configure_data_table(self.findings_table)
+        self.findings_table.setMinimumHeight(120)
         split.addWidget(self.findings_table)
         detail_wrap = QWidget(self)
         detail_l = QVBoxLayout(detail_wrap)
@@ -313,24 +432,23 @@ class CheckStep(QWidget):
         detail_l.addLayout(zoom_row)
         self.detail = QPlainTextEdit(self)
         self.detail.setReadOnly(True)
+        self.detail.setMinimumHeight(80)
         detail_l.addWidget(self.detail)
         split.addWidget(detail_wrap)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
+        split.setMinimumHeight(220)
         root.addWidget(split, 1)
-
-        self.banner = StateBanner(self)
-        root.addWidget(self.banner)
-        self.footer = StepFooter(self)
-        root.addWidget(self.footer)
         self.retranslate_ui(self._lang)
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
         tr = lambda s: _tr(s, self._lang)
         btn = lambda s: _btn(s, self._lang)
-        self.chrome.title.setText(tr("3 · Check"))
-        self.chrome.hint.setText(tr("Run deterministic checks and review findings."))
+        self.chrome.set_icon(icon_step_check())
+        self.chrome.title.setText(_step_title(3, "Check", self._lang))
+        self.chrome.hint.setText(tr("Run local checks on your machine, then review each finding."))
+        self.chrome.set_tip(tr("Tip · Check: run local checks, then review findings."))
         self.filter_edit.setPlaceholderText(tr("Filter by rule, layer, or evidence…"))
         current = self.severity_filter.currentData()
         self.severity_filter.blockSignals(True)
@@ -357,7 +475,7 @@ class CheckStep(QWidget):
         self.summary.setText(tr("Summary: pass — | fail — | manual — | not checked —"))
         self.banner.show_state(
             StateBanner.ROLE_EMPTY,
-            tr("No findings yet. Run checks, then select a row for details."),
+            tr("No findings yet. Run checks, then click a row to see details."),
             self._lang,
         )
         self.footer.retranslate(btn("Back"), btn("Run checks"))
@@ -368,9 +486,7 @@ class FixStep(QWidget):
         super().__init__(parent)
         self._lang = resolve_ui_language()
         self._output_custom = False
-        root = QVBoxLayout(self)
-        self.chrome = StepChrome(self)
-        root.addWidget(self.chrome)
+        self.chrome, root, self.banner, self.footer = _begin_step_shell(self)
 
         self.preview_persian_btn = QPushButton(self)
         self.preview_geom_btn = QPushButton(self)
@@ -396,6 +512,7 @@ class FixStep(QWidget):
         root.addWidget(self.preview_heading)
         self.preview_table = QTableWidget(0, 6, self)
         configure_data_table(self.preview_table)
+        self.preview_table.setMinimumHeight(110)
         root.addWidget(self.preview_table, 1)
 
         out_row = QHBoxLayout()
@@ -415,20 +532,20 @@ class FixStep(QWidget):
         root.addWidget(self.changelog_heading)
         self.changelog = QTableWidget(0, 6, self)
         configure_data_table(self.changelog)
+        self.changelog.setMinimumHeight(96)
         root.addWidget(self.changelog, 1)
-
-        self.banner = StateBanner(self)
-        root.addWidget(self.banner)
-        self.footer = StepFooter(self)
-        root.addWidget(self.footer)
         self.retranslate_ui(self._lang)
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
         tr = lambda s: _tr(s, self._lang)
         btn = lambda s: _btn(s, self._lang)
-        self.chrome.title.setText(tr("4 · Fix"))
-        self.chrome.hint.setText(tr("Safe fixes write to a new GeoPackage only — never the source."))
+        self.chrome.set_icon(icon_step_fix())
+        self.chrome.title.setText(_step_title(4, "Fix", self._lang))
+        self.chrome.hint.setText(
+            tr("Fixes are written only to a new GeoPackage — your source layers stay untouched.")
+        )
+        self.chrome.set_tip(tr("Tip · Fix: preview changes; write only to a new GeoPackage copy."))
         self.preview_persian_btn.setText(btn("Preview Persian cleanup"))
         self.preview_geom_btn.setText(btn("Preview invalid geometry repair"))
         self.select_all_btn.setText(btn("Select all"))
@@ -448,10 +565,13 @@ class FixStep(QWidget):
         )
         self.banner.show_state(
             StateBanner.ROLE_INFO,
-            tr("Preview fixes, confirm copy-only, then write a new GeoPackage."),
+            tr("Preview changes, confirm copy-only, then save a new GeoPackage."),
             self._lang,
         )
-        self.footer.retranslate(btn("Back"), btn("Apply selected fixes"))
+        self.footer.retranslate(btn("Back"), btn("Apply fixes / continue"))
+        self.footer.primary_btn.setToolTip(
+            tr("Apply selected fixes, or continue to Report with none selected.")
+        )
         self.footer.set_primary_enabled(
             False,
             tr("Select rows, choose an output path, and confirm copy-only first."),
@@ -462,9 +582,7 @@ class ReportStep(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._lang = resolve_ui_language()
-        root = QVBoxLayout(self)
-        self.chrome = StepChrome(self)
-        root.addWidget(self.chrome)
+        self.chrome, root, self.banner, self.footer = _begin_step_shell(self)
         self.meta = QLabel()
         self.meta.setWordWrap(True)
         self.meta.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -496,22 +614,20 @@ class ReportStep(QWidget):
 
         self.preview = QTableWidget(0, 5, self)
         configure_data_table(self.preview)
+        self.preview.setMinimumHeight(160)
         root.addWidget(self.preview, 1)
-
-        self.banner = StateBanner(self)
-        root.addWidget(self.banner)
-        self.footer = StepFooter(self)
-        root.addWidget(self.footer)
         self.retranslate_ui(self._lang)
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
         tr = lambda s: _tr(s, self._lang)
         btn = lambda s: _btn(s, self._lang)
-        self.chrome.title.setText(tr("5 · Report"))
+        self.chrome.set_icon(icon_step_report())
+        self.chrome.title.setText(_step_title(5, "Report", self._lang))
         self.chrome.hint.setText(
-            tr("Checks run on your computer. This report is not an official certification.")
+            tr("Checks stay on your computer. Free HTML/CSV is a working report — not an official seal.")
         )
+        self.chrome.set_tip(tr("Tip · Report: export free HTML/CSV — not an official seal."))
         self.meta.setText(tr("Run checks to fill report metadata."))
         self.refresh_btn.setText(btn("Refresh from last check"))
         self.html_btn.setText(btn("Export HTML"))
@@ -533,7 +649,7 @@ class ReportStep(QWidget):
         )
         self.banner.show_state(
             StateBanner.ROLE_EMPTY,
-            tr("Run checks first, then export free HTML/CSV."),
+            tr("Run checks first, then export free HTML or CSV."),
             self._lang,
         )
         self.footer.retranslate(btn("Back"), btn("Export HTML"))
@@ -543,17 +659,18 @@ class SettingsPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._lang = resolve_ui_language()
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        body = QWidget()
+        outer.setSpacing(0)
+        scroll = _make_scroll_area(self)
+        body = QWidget(scroll)
         root = QVBoxLayout(body)
-        root.setContentsMargins(12, 12, 12, 12)
-        root.setSpacing(14)
+        root.setContentsMargins(6, 6, 10, 16)
+        root.setSpacing(10)
+        _prepare_scroll_body(body, root)
 
         # Language — heading + framed content (no QGroupBox title).
-        self.lang_heading = _section_heading(body)
+        self.lang_heading = _section_heading(body, icon=icon_section_language())
         root.addWidget(self.lang_heading)
         self.lang_group = _section_frame(body)
         lang_form = QFormLayout(self.lang_group)
@@ -575,7 +692,7 @@ class SettingsPage(QWidget):
         root.addWidget(self.lang_group)
 
         # AI provider
-        self.ai_heading = _section_heading(body)
+        self.ai_heading = _section_heading(body, icon=icon_section_ai())
         root.addWidget(self.ai_heading)
         self.ai_group = _section_frame(body)
         ai_form = QFormLayout(self.ai_group)
@@ -592,9 +709,13 @@ class SettingsPage(QWidget):
         self.model_label = QLabel()
         ai_form.addRow(self.model_label, self.ai_model)
         self.store_key_btn = QPushButton(self)
+        self.store_key_btn.setIcon(icon_key())
+        self.test_ai_btn = QPushButton(self)
         self.save_ai_btn = QPushButton(self)
         self.ai_actions = ButtonRow(self, columns=1)
-        self.ai_actions.set_buttons([self.store_key_btn, self.save_ai_btn], 1)
+        self.ai_actions.set_buttons(
+            [self.store_key_btn, self.test_ai_btn, self.save_ai_btn], 1
+        )
         ai_form.addRow(self.ai_actions)
         self.ai_note = QLabel()
         self.ai_note.setWordWrap(True)
@@ -602,7 +723,7 @@ class SettingsPage(QWidget):
         root.addWidget(self.ai_group)
 
         # Privacy
-        self.privacy_heading = _section_heading(body)
+        self.privacy_heading = _section_heading(body, icon=icon_section_privacy())
         root.addWidget(self.privacy_heading)
         self.privacy_group = _section_frame(body)
         privacy_l = QVBoxLayout(self.privacy_group)
@@ -613,10 +734,19 @@ class SettingsPage(QWidget):
         privacy_l.addWidget(self.privacy_note)
         root.addWidget(self.privacy_group)
 
-        # Developer (hidden unless enabled)
+        # Developer / local cloud API (checkbox always visible; fields when enabled)
         self.dev_heading = _section_heading(body)
-        self.dev_heading.setVisible(False)
         root.addWidget(self.dev_heading)
+        self.dev_toggle_group = _section_frame(body)
+        toggle_l = QVBoxLayout(self.dev_toggle_group)
+        toggle_l.setContentsMargins(10, 10, 10, 10)
+        toggle_l.setSpacing(8)
+        self.dev_mode_cb = QCheckBox(self)
+        toggle_l.addWidget(self.dev_mode_cb)
+        self.dev_toggle_note = QLabel()
+        self.dev_toggle_note.setWordWrap(True)
+        toggle_l.addWidget(self.dev_toggle_note)
+        root.addWidget(self.dev_toggle_group)
         self.dev_group = _section_frame(body)
         self.dev_group.setVisible(False)
         dev_form = QFormLayout(self.dev_group)
@@ -635,7 +765,7 @@ class SettingsPage(QWidget):
         root.addWidget(self.dev_group)
 
         # About
-        self.about_heading = _section_heading(body)
+        self.about_heading = _section_heading(body, icon=icon_section_about())
         root.addWidget(self.about_heading)
         self.about_group = _section_frame(body)
         about_l = QVBoxLayout(self.about_group)
@@ -645,15 +775,16 @@ class SettingsPage(QWidget):
         about_l.addWidget(self.about_label)
         root.addWidget(self.about_group)
 
-        root.addStretch(1)
         scroll.setWidget(body)
-        outer.addWidget(scroll)
+        outer.addWidget(scroll, 1)
         self.retranslate_ui(self._lang)
 
     def sync_developer_visibility(self, settings) -> None:
-        visible = is_developer_mode(settings)
-        self.dev_heading.setVisible(visible)
-        self.dev_group.setVisible(visible)
+        enabled = is_developer_mode(settings)
+        self.dev_mode_cb.blockSignals(True)
+        self.dev_mode_cb.setChecked(enabled)
+        self.dev_mode_cb.blockSignals(False)
+        self.dev_group.setVisible(enabled)
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
@@ -668,31 +799,48 @@ class SettingsPage(QWidget):
         self.ai_model.setPlaceholderText(tr("Model name (required for remote APIs)"))
         self.ai_base_url.setPlaceholderText("https://…  |  http://localhost:11434/v1")
         self.store_key_btn.setText(btn("Store API key securely…"))
+        self.store_key_btn.setToolTip(
+            tr(
+                "Tip: Permanent save → QGIS menu Settings → Options → Authentication "
+                "(unlock if asked) → then store the key here again."
+            )
+        )
+        self.test_ai_btn.setText(btn("Test connection"))
+        self.test_ai_btn.setToolTip(tr("Tip: save URL/model, store key if needed, then test."))
         self.save_ai_btn.setText(btn("Save AI settings"))
         self.ai_note.setText(
             tr(
-                "Optional key is stored securely by QGIS — never in plain settings, projects, logs, or reports. "
-                "Local OpenAI-compatible servers may work without a key. "
-                "Specification text may be confidential; consent is required before send."
+                "Keys stay in QGIS Authentication (not plain settings/logs). "
+                "Localhost often needs no key. Test connection before extract; send only after consent."
             )
         )
         self.privacy_heading.setText(tr("Privacy and consent"))
         self.privacy_note.setText(
             tr(
-                "Nothing is sent to a network endpoint until you review the payload and allow it once. "
-                "Changing the AI host requires a new consent."
+                "Nothing is sent until you review and allow once. Changing the AI host needs new consent."
             )
         )
-        self.dev_heading.setText(tr("Developer — cloud API override"))
+        self.dev_heading.setText(tr("Developer — cloud API"))
+        self.dev_mode_cb.setText(tr("Enable local / developer cloud API"))
+        self.dev_toggle_note.setText(
+            tr(
+                "Turn this on to connect Account to your local web server "
+                "(http://127.0.0.1:8765). Off for normal users until the cloud service is live."
+            )
+        )
         self.api_url_label.setText(tr("API base URL"))
+        self.api_base_url.setPlaceholderText("http://127.0.0.1:8765/api/v1")
         self.save_api_btn.setText(btn("Save API URL"))
         self.api_note.setText(
-            tr("Developer mode only. Must be HTTPS. Tokens stay bound to this origin.")
+            tr(
+                "Default local URL is used if empty. Production must be HTTPS. "
+                "Tokens stay bound to this origin."
+            )
         )
         self.about_heading.setText(tr("About"))
         self.about_label.setText(
             tr(
-                "GeoDoctor AI — free offline core. Cloud account features activate when the service is online."
+                "GeoDoctor AI — free offline checks and fixes. Cloud account features appear when the service is online."
             )
         )
 
@@ -701,7 +849,15 @@ class AccountPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._lang = resolve_ui_language()
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        scroll = _make_scroll_area(self)
+        body = QWidget(scroll)
+        root = QVBoxLayout(body)
+        root.setContentsMargins(8, 8, 12, 20)
+        root.setSpacing(10)
+        _prepare_scroll_body(body, root)
         self.intro = QLabel()
         self.intro.setWordWrap(True)
         root.addWidget(self.intro)
@@ -734,7 +890,8 @@ class AccountPage(QWidget):
         row.addWidget(self.buy_btn)
         row.addWidget(self.logout_btn)
         root.addLayout(row)
-        root.addStretch(1)
+        scroll.setWidget(body)
+        outer.addWidget(scroll, 1)
         self.set_signed_out()
         self.retranslate_ui(self._lang)
 
@@ -770,8 +927,12 @@ class AccountPage(QWidget):
         self._lang = language or resolve_ui_language()
         tr = lambda s: _tr(s, self._lang)
         btn = lambda s: _btn(s, self._lang)
-        self.intro.setText(tr("Sign-in uses a one-time device code in your browser."))
-        self.status_label.setText(tr("Not signed in. Offline free features need no account."))
+        self.intro.setText(
+            tr("Sign in with a one-time code in your browser — the plugin never asks for your password.")
+        )
+        self.status_label.setText(
+            tr("Not signed in. Free offline features work without an account.")
+        )
         self.balance_label.setText(tr("Credits balance: —"))
         self.login_btn.setText(btn("Sign in"))
         self.refresh_btn.setText(btn("Refresh balance"))
@@ -786,40 +947,69 @@ class HelpPage(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._lang = resolve_ui_language()
-        root = QVBoxLayout(self)
-        scroll = QScrollArea(self)
-        scroll.setWidgetResizable(True)
-        self.body = QLabel()
-        self.body.setWordWrap(True)
-        self.body.setTextFormat(Qt.RichText)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        # Single scroller (QTextBrowser) — better FA RTL than QLabel rich text.
+        self.body = QTextBrowser(self)
+        self.body.setObjectName("geodoctorHelpBody")
+        mark_rich_text_locale(self.body)
         self.body.setOpenExternalLinks(True)
-        scroll.setWidget(self.body)
-        root.addWidget(scroll)
+        self.body.setOpenLinks(True)
+        self.body.setReadOnly(True)
+        self.body.setFrameShape(QFrame.NoFrame)
+        self.body.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.body.document().setDocumentMargin(10)
+        outer.addWidget(self.body, 1)
         self.retranslate_ui(self._lang)
+
+    def _apply_help_direction(self, rtl: bool) -> None:
+        direction = Qt.RightToLeft if rtl else Qt.LeftToRight
+        align = Qt.AlignRight | Qt.AlignAbsolute if rtl else Qt.AlignLeft | Qt.AlignAbsolute
+        self.setLayoutDirection(direction)
+        self.body.setLayoutDirection(direction)
+        doc = self.body.document()
+        option = doc.defaultTextOption()
+        option.setTextDirection(direction)
+        option.setAlignment(align)
+        doc.setDefaultTextOption(option)
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
+        rtl = self._lang == "fa"
         html = t(
-            "<h3>GeoDoctor AI</h3>"
-            "<p>Check spatial data against a client specification before delivery.</p>"
-            "<p><b>Quick start</b></p>"
+            "<h3>GeoDoctor AI — Help</h3>"
+            "<p>Check spatial data against a client specification before you deliver. "
+            "The free core runs on your computer.</p>"
+            "<h4>Quick start</h4>"
             "<ol>"
-            "<li><b>Data</b> — select layers and profile them.</li>"
-            "<li><b>Rules</b> — add manual rules or extract from a specification with your AI.</li>"
-            "<li><b>Check</b> — run deterministic checks and review findings.</li>"
-            "<li><b>Fix</b> — preview safe fixes and write a new GeoPackage.</li>"
-            "<li><b>Report</b> — export free HTML/CSV (not an official certification).</li>"
+            "<li><b>Data</b> — select vector layers and run Profile &amp; continue.</li>"
+            "<li><b>Rules</b> — add offline rules, or optionally extract from a specification with your AI.</li>"
+            "<li><b>Check</b> — run local checks and review each finding.</li>"
+            "<li><b>Fix</b> — preview safe fixes; write only a new GeoPackage copy.</li>"
+            "<li><b>Report</b> — export free HTML/CSV (working report, not an official seal).</li>"
             "</ol>"
-            "<p>Works fully offline with manual rules. A sample GeoPackage is bundled under sample_data.</p>"
-            "<p>Privacy: consent is required before any network send. Support and issues: project homepage.</p>",
+            "<h4>AI (optional)</h4>"
+            "<ul>"
+            "<li>Set Base URL and Model in Settings.</li>"
+            "<li>Remote hosts need an API key stored in QGIS Authentication.</li>"
+            "<li>Permanent key path: Settings → Options → Authentication (unlock) → Store API key.</li>"
+            "<li>Use Test connection before extract. Specification text is sent only after consent.</li>"
+            "</ul>"
+            "<h4>Privacy &amp; safety</h4>"
+            "<ul>"
+            "<li>Nothing leaves this PC until you review the payload and allow once.</li>"
+            "<li>Keys are never stored in plain project settings, logs, or reports.</li>"
+            "<li>Fixes never overwrite source layers — only a new GeoPackage.</li>"
+            "</ul>"
+            "<h4>Account (optional)</h4>"
+            "<p>Sign-in uses a one-time browser code. The plugin never asks for your website password. "
+            "Offline features work without an account.</p>"
+            "<p>Sample data: <code>sample_data</code> in the plugin folder. Support: project homepage.</p>",
             self._lang,
         )
-        self.body.setText(wrap_rich_text(html, self._lang))
-        self.body.setLayoutDirection(
-            Qt.RightToLeft if self._lang == "fa" else Qt.LeftToRight
-        )
-        self.body.setAlignment(
-            (Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignTop)
-            if self._lang == "fa"
-            else (Qt.AlignLeft | Qt.AlignAbsolute | Qt.AlignTop)
-        )
+        self._apply_help_direction(rtl)
+        self.body.setHtml(wrap_rich_text(html, self._lang))
+        # Re-apply after setHtml — Qt may reset document option while parsing.
+        self._apply_help_direction(rtl)

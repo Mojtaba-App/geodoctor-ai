@@ -23,6 +23,13 @@ class ApiClientFillInTests(unittest.TestCase):
             client.health()
         self.assertEqual(ctx.exception.code, "invalid_api_url")
 
+    def test_http_remote_rejected(self):
+        client = GeoDoctorApiClient("http://evil.example/api/v1")
+        with self.assertRaises(ApiError) as ctx:
+            client.health()
+        self.assertEqual(ctx.exception.code, "invalid_api_url")
+
 
 if __name__ == "__main__":
     unittest.main()
+

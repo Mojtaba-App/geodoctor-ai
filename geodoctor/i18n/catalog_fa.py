@@ -25,6 +25,35 @@ FA: dict[str, str] = {
     "Stale — re-run this step": "قدیمی — این مرحله را دوباره اجرا کنید",
     "Blocked": "مسدود",
     "Current step": "مرحله فعلی",
+    "Complete the previous step first.": "لطفاً ابتدا مرحله قبل را تمام کنید.",
+    "Complete Data first: select layers and run Profile & continue.": (
+        "ابتدا مرحله داده را تمام کنید: لایه را انتخاب کنید و «پروفایل و ادامه» را بزنید."
+    ),
+    "Complete Rules first: enable at least one active rule.": (
+        "ابتدا مرحله قواعد را تمام کنید: حداقل یک قاعده را فعال کنید."
+    ),
+    "Complete Check first: run checks successfully.": (
+        "ابتدا مرحله بررسی را تمام کنید: چک‌ها را با موفقیت اجرا کنید."
+    ),
+    "Complete Fix first: apply selected fixes or continue without fixes.": (
+        "ابتدا مرحله اصلاح را تمام کنید: اصلاحات را اعمال کنید یا بدون اصلاح ادامه دهید."
+    ),
+    "Enable at least one active rule before continuing to Check.": (
+        "برای رفتن به بررسی، حداقل یک قاعده فعال لازم است."
+    ),
+    "Complete Data and Rules before running checks.": (
+        "قبل از اجرای بررسی، مراحل داده و قواعد را کامل کنید."
+    ),
+    "No fixes selected. Continue to Report without writing a GeoPackage copy?": (
+        "اصلاحی انتخاب نشده است. بدون ذخیره کپی GeoPackage به گزارش بروید؟"
+    ),
+    "Apply fixes / continue": "اعمال اصلاح / ادامه",
+    "Requires at least one active rule and a completed Data profile.": (
+        "دست‌کم یک قاعده فعال و پروفایل دادهٔ کامل لازم است."
+    ),
+    "Apply selected fixes, or continue to Report with none selected.": (
+        "اصلاحات انتخاب‌شده را اعمال کنید، یا بدون انتخاب به گزارش ادامه دهید."
+    ),
     # ----- state banner roles -----
     "Empty": "خالی",
     "Loading": "در حال بارگذاری",
@@ -34,10 +63,13 @@ FA: dict[str, str] = {
     # ----- data step -----
     "1 · Data": "۱ · داده",
     "Select layers to profile and check.": "لایه‌ها را برای پروفایل و بررسی انتخاب کنید.",
+    "Choose vector layers, then profile them before checks.": (
+        "لایه‌های برداری را انتخاب کنید، سپس قبل از بررسی پروفایل بگیرید."
+    ),
     "Search layers…": "جستجوی لایه‌ها…",
     "Select all": "انتخاب همه",
     "Select none": "لغو انتخاب",
-    "This project has no vector layers yet.": "این پروژه هنوز لایه برداری ندارد.",
+    "This project has no vector layers yet.": "در این پروژه هنوز لایه برداری نیست.",
     "Work domain template:": "الگوی حوزه کاری:",
     "Custom": "سفارشی",
     "Urban parcels": "قطعات شهری",
@@ -72,6 +104,9 @@ FA: dict[str, str] = {
     "Configure rules manually, or paste a specification for optional AI extraction.": (
         "قواعد را دستی تنظیم کنید، یا مشخصات را برای استخراج اختیاری با AI بچسبانید."
     ),
+    "Add offline rules yourself, or optionally extract from a specification with your AI.": (
+        "قواعد آفلاین را خودتان اضافه کنید، یا در صورت نیاز با AI از مشخصات استخراج کنید."
+    ),
     "Manual rules (offline)": "قواعد دستی (آفلاین)",
     "Add rule": "افزودن قاعده",
     "Edit": "ویرایش",
@@ -97,6 +132,11 @@ FA: dict[str, str] = {
     "Configure your own AI endpoint in Settings.": (
         "قواعد دستی آفلاین کار می‌کنند. پیشنهادهای AI تا فعال‌سازی خاموش می‌مانند. "
         "اندپوینت AI خود را در تنظیمات تعریف کنید."
+    ),
+    "Manual rules work offline. AI suggestions stay off until you activate them. "
+    "Set your own AI endpoint in Settings — nothing is sent without consent.": (
+        "قواعد دستی آفلاین کار می‌کنند. پیشنهادهای AI تا وقتی فعال نکنید خاموش می‌مانند. "
+        "اندپوینت AI را در تنظیمات بگذارید — بدون رضایت شما چیزی ارسال نمی‌شود."
     ),
     "Continue to Check": "ادامه به بررسی",
     "Presets loaded. Inactive rules stay off until you enable them. "
@@ -130,6 +170,9 @@ FA: dict[str, str] = {
     "Run deterministic checks and review findings.": (
         "بررسی‌های قطعی را اجرا کنید و یافته‌ها را مرور کنید."
     ),
+    "Run local checks on your machine, then review each finding.": (
+        "بررسی‌ها را روی همین رایانه اجرا کنید، سپس هر یافته را مرور کنید."
+    ),
     "Filter by rule, layer, or evidence…": "فیلتر بر اساس قاعده، لایه یا شواهد…",
     "All severities": "همه شدت‌ها",
     "Rule": "قاعده",
@@ -145,6 +188,9 @@ FA: dict[str, str] = {
     ),
     "No findings yet. Run checks, then select a row for details.": (
         "هنوز یافته‌ای نیست. بررسی را اجرا کنید، سپس ردیفی برای جزئیات انتخاب کنید."
+    ),
+    "No findings yet. Run checks, then click a row to see details.": (
+        "هنوز یافته‌ای نیست. بررسی را اجرا کنید، بعد روی یک ردیف کلیک کنید تا جزئیات دیده شود."
     ),
     "Run checks": "اجرای بررسی‌ها",
     "Checking…": "در حال بررسی…",
@@ -165,6 +211,9 @@ FA: dict[str, str] = {
     "Safe fixes write to a new GeoPackage only — never the source.": (
         "اصلاح امن فقط روی GeoPackage جدید نوشته می‌شود — هرگز روی منبع."
     ),
+    "Fixes are written only to a new GeoPackage — your source layers stay untouched.": (
+        "اصلاحات فقط در GeoPackage جدید نوشته می‌شوند — لایه‌های منبع دست‌نخورده می‌مانند."
+    ),
     "Preview Persian cleanup": "پیش‌نمایش پاکسازی فارسی",
     "Preview invalid geometry repair": "پیش‌نمایش اصلاح هندسه نامعتبر",
     "Selected: 0 / 0": "انتخاب‌شده: ۰ / ۰",
@@ -181,6 +230,9 @@ FA: dict[str, str] = {
     "Timestamp": "زمان",
     "Preview fixes, confirm copy-only, then write a new GeoPackage.": (
         "اصلاحات را پیش‌نمایش کنید، کپی‌بودن را تأیید کنید، سپس GeoPackage جدید بنویسید."
+    ),
+    "Preview changes, confirm copy-only, then save a new GeoPackage.": (
+        "تغییرات را پیش‌نمایش کنید، تأیید کنید فقط روی کپی است، سپس GeoPackage جدید ذخیره کنید."
     ),
     "Select rows, choose an output path, and confirm copy-only first.": (
         "ردیف‌ها را انتخاب کنید، مسیر خروجی را تعیین کنید و ابتدا کپی‌بودن را تأیید کنید."
@@ -219,6 +271,9 @@ FA: dict[str, str] = {
     "Checks run on your computer. This report is not an official certification.": (
         "بررسی‌ها روی رایانه شما اجرا می‌شوند. این گزارش گواهی رسمی نیست."
     ),
+    "Checks stay on your computer. Free HTML/CSV is a working report — not an official seal.": (
+        "بررسی‌ها روی رایانه شما می‌مانند. HTML/CSV رایگان گزارش کاری است — مهر رسمی نیست."
+    ),
     "Run checks to fill report metadata.": "بررسی‌ها را اجرا کنید تا متادیتای گزارش پر شود.",
     "Refresh from last check": "بروزرسانی از آخرین بررسی",
     "Export HTML": "خروجی HTML",
@@ -232,6 +287,9 @@ FA: dict[str, str] = {
     "Status": "وضعیت",
     "Run checks first, then export free HTML/CSV.": (
         "ابتدا بررسی را اجرا کنید، سپس HTML/CSV رایگان بگیرید."
+    ),
+    "Run checks first, then export free HTML or CSV.": (
+        "ابتدا بررسی را اجرا کنید، سپس HTML یا CSV رایگان بگیرید."
     ),
     "Export HTML report": "خروجی گزارش HTML",
     "Export CSV report": "خروجی گزارش CSV",
@@ -255,29 +313,96 @@ FA: dict[str, str] = {
     "Model": "مدل",
     "Model name (required for remote APIs)": "نام مدل (برای APIهای راه دور اجباری است)",
     "Store API key securely…": "ذخیره امن کلید API",
+    "Test connection": "تست اتصال",
     "Save AI settings": "ذخیره تنظیمات AI",
-    "Optional key is stored securely by QGIS — never in plain settings, projects, logs, or reports. "
-    "Local OpenAI-compatible servers may work without a key. "
-    "Specification text may be confidential; consent is required before send.": (
-        "کلید اختیاری به‌صورت امن توسط QGIS ذخیره می‌شود — هرگز در تنظیمات ساده، پروژه، لاگ یا گزارش. "
-        "سرورهای محلی سازگار با OpenAI ممکن است بدون کلید کار کنند. "
-        "متن مشخصات ممکن است محرمانه باشد؛ قبل از ارسال رضایت لازم است."
+    "Set AI model name in Settings first.": "ابتدا نام مدل را در تنظیمات وارد کنید.",
+    "Set AI Base URL in Settings first.": "ابتدا آدرس پایه AI را در تنظیمات وارد کنید.",
+    "Could not store API key securely: {e}": "ذخیره کلید ممکن نشد: {e}",
+    "AI connection test failed: {e}": "تست اتصال ناموفق: {e}",
+    "Connection test OK.\n{detail}": "اتصال موفق.\n{detail}",
+    "This host needs an API key. Store it securely, then retest.": (
+        "این میزبان به کلید API نیاز دارد. کلید را امن ذخیره کنید، بعد دوباره تست کنید."
+    ),
+    "Saved key reference was invalid. Store the API key again, then retest.": (
+        "ارجاع کلید قبلی نامعتبر بود. دوباره کلید را ذخیره کنید، بعد تست کنید."
+    ),
+    "Host rejected the key. Store a valid API key, then retest.": (
+        "میزبان کلید را نپذیرفت. کلید معتبر ذخیره کنید، بعد دوباره تست کنید."
+    ),
+    "This host requires an API key. "
+    "Click «Store API key securely…», then retry Test connection.": (
+        "این میزبان به کلید API نیاز دارد. کلید را امن ذخیره کنید، سپس تست را تکرار کنید."
+    ),
+    "Stored API key reference was outdated and was cleared. "
+    "Click «Store API key securely…», paste the key, then retry Test connection.": (
+        "ارجاع کلید منقضی بود و پاک شد. دوباره کلید را ذخیره کنید، سپس تست کنید."
+    ),
+    "Host requires authentication. "
+    "Store a valid API key securely, then retry Test connection.": (
+        "میزبان احراز هویت می‌خواهد. کلید معتبر ذخیره کنید، سپس تست کنید."
+    ),
+    "No API key is stored (OK for many local servers).": (
+        "کلید ذخیره نشده (برای بسیاری از سرورهای محلی اشکالی ندارد)."
+    ),
+    "Keys stay in QGIS Authentication (not plain settings/logs). "
+    "Localhost often needs no key. Test connection before extract; send only after consent.": (
+        "کلید در Authentication کیو‌جی‌آی‌اس می‌ماند (نه تنظیمات ساده/لاگ). "
+        "localhost معمولاً بدون کلید است. قبل از استخراج تست کنید؛ ارسال فقط با رضایت."
+    ),
+    "API keys are stored by QGIS Authentication — never in plain settings, projects, logs, or reports. "
+    "Local OpenAI-compatible servers often need no key. "
+    "Use Test connection before extract. Specification text leaves this PC only after you consent.": (
+        "کلید در Authentication می‌ماند — نه تنظیمات ساده/لاگ/گزارش. "
+        "localhost اغلب بدون کلید است. قبل از استخراج تست کنید؛ ارسال فقط با رضایت."
     ),
     "Privacy and consent": "حریم خصوصی و رضایت",
-    "Nothing is sent to a network endpoint until you review the payload and allow it once. "
-    "Changing the AI host requires a new consent.": (
-        "تا زمانی که داده را مرور نکرده و یک‌بار اجازه ندهید، چیزی به اندپوینت شبکه ارسال نمی‌شود. "
-        "تغییر میزبان AI نیاز به رضایت جدید دارد."
+    "Nothing is sent until you review and allow once. Changing the AI host needs new consent.": (
+        "تا مرور و اجازه یک‌باره، چیزی ارسال نمی‌شود. تغییر میزبان AI رضایت جدید می‌خواهد."
+    ),
+    "Nothing is sent over the network until you review the payload and allow it once. "
+    "If you change the AI host, you must consent again.": (
+        "تا مرور و اجازه یک‌باره، چیزی ارسال نمی‌شود. تغییر میزبان رضایت جدید می‌خواهد."
     ),
     "Developer — cloud API override": "توسعه‌دهنده — بازنویسی API ابری",
+    "Developer — cloud API": "توسعه‌دهنده — API ابری",
+    "Enable local / developer cloud API": "فعال‌سازی API ابری لوکال / توسعه‌دهنده",
+    "Turn this on to connect Account to your local web server "
+    "(http://127.0.0.1:8765). Off for normal users until the cloud service is live.": (
+        "برای اتصال بخش حساب به وب سرور لوکال روشن کنید "
+        "(http://127.0.0.1:8765). برای کاربران عادی تا آنلاین شدن سرویس خاموش بماند."
+    ),
     "API base URL": "آدرس پایه API",
     "Save API URL": "ذخیره آدرس API",
     "Developer mode only. Must be HTTPS. Tokens stay bound to this origin.": (
-        "فقط در حالت توسعه‌دهنده. باید HTTPS باشد. توکن‌ها به این origin متصل می‌مانند."
+        "فقط حالت توسعه‌دهنده. باید HTTPS باشد. توکن‌ها به همین آدرس پایه متصل می‌مانند."
     ),
+    "Developer mode only. Use HTTPS in production, or http://127.0.0.1 "
+    "for local web. Tokens stay bound to this origin.": (
+        "فقط حالت توسعه‌دهنده. در تولید HTTPS؛ برای وب لوکال http://127.0.0.1. "
+        "توکن‌ها به همین origin متصل می‌مانند."
+    ),
+    "Default local URL is used if empty. Production must be HTTPS. "
+    "Tokens stay bound to this origin.": (
+        "اگر خالی باشد آدرس لوکال پیش‌فرض است. در تولید باید HTTPS باشد. "
+        "توکن‌ها به همین origin متصل می‌مانند."
+    ),
+    "Developer mode is required to override the cloud API URL.": (
+        "برای تغییر آدرس API ابری باید حالت توسعه‌دهنده فعال باشد."
+    ),
+    "Local cloud API enabled. Account sign-in can use the local web server.": (
+        "API ابری لوکال فعال شد. ورود حساب می‌تواند از وب سرور لوکال استفاده کند."
+    ),
+    "Device verification URL is missing or unsafe.": (
+        "آدرس تأیید دستگاه وجود ندارد یا ناامن است."
+    ),
+    "Device code expired": "کد دستگاه منقضی شد",
+    "Empty token": "توکن خالی",
     "About": "درباره",
     "GeoDoctor AI — free offline core. Cloud account features activate when the service is online.": (
         "GeoDoctor AI — هسته آفلاین رایگان. قابلیت‌های حساب ابری هنگام آنلاین بودن سرویس فعال می‌شوند."
+    ),
+    "GeoDoctor AI — free offline checks and fixes. Cloud account features appear when the service is online.": (
+        "GeoDoctor AI — بررسی و اصلاح آفلاین رایگان. قابلیت‌های حساب ابری وقتی سرویس آنلاین باشد دیده می‌شوند."
     ),
     "API base URL saved. Tokens stay in Auth Manager.": (
         "آدرس API ذخیره شد. توکن‌ها در Auth Manager می‌مانند."
@@ -290,13 +415,92 @@ FA: dict[str, str] = {
     "API key (stored securely by QGIS, not in plain settings):": (
         "کلید API (ذخیره امن توسط QGIS، نه در تنظیمات ساده):"
     ),
-    "API key stored securely.": "کلید API به‌صورت امن ذخیره شد.",
+    "API key (saved by QGIS Authentication, not in plain settings):": (
+        "کلید API (در Authentication کیو‌جی‌آی‌اس، نه تنظیمات ساده):"
+    ),
+    "API key (saved by QGIS Authentication, not in plain settings):\n\n"
+    "Tip: Permanent save → QGIS menu Settings → Options → Authentication "
+    "(unlock if asked) → then store the key here again.": (
+        "کلید API (در Authentication کیو‌جی‌آی‌اس، نه تنظیمات ساده):\n\n"
+        "راهنما: ذخیره دائمی → منوی Settings کیو‌جی‌آی‌اس ← Options ← Authentication "
+        "(در صورت نیاز قفل را باز کنید) ← سپس دوباره کلید را اینجا ذخیره کنید."
+    ),
+    "Tip: Permanent save → QGIS menu Settings → Options → Authentication "
+    "(unlock if asked) → then store the key here again.": (
+        "راهنما: ذخیره دائمی → Settings ← Options ← Authentication "
+        "(در صورت نیاز قفل را باز کنید) ← سپس دوباره کلید را اینجا ذخیره کنید."
+    ),
+    "Tip: save URL/model, store key if needed, then test.": (
+        "راهنما: URL و مدل را ذخیره کنید؛ در صورت نیاز کلید بگذارید؛ بعد تست کنید."
+    ),
+    "Connection successful.": "اتصال موفق.",
+    "HTTP {status}": "HTTP {status}",
+    "Models available: {n}.": "تعداد مدل‌های در دسترس: {n}.",
+    "Model '{model}' was not listed. Examples: {preview}": (
+        "مدل «{model}» در فهرست نبود. نمونه: {preview}"
+    ),
+    "Provider answered /models successfully.": "پاسخ /models با موفقیت دریافت شد.",
+    "Chat probe accepted model '{model}'.": "آزمایش chat مدل «{model}» را پذیرفت.",
+    "Provider responded successfully.": "ارائه‌دهنده با موفقیت پاسخ داد.",
+    "Tip · Data: select vector layers, then Profile & continue.": (
+        "راهنما · داده: لایه‌های برداری را انتخاب کنید، سپس «پروفایل و ادامه»."
+    ),
+    "Tip · Rules: enable at least one active rule (manual or AI).": (
+        "راهنما · قواعد: حداقل یک قاعده فعال کنید (دستی یا AI)."
+    ),
+    "Tip · Check: run local checks, then review findings.": (
+        "راهنما · بررسی: چک محلی را اجرا کنید، سپس یافته‌ها را مرور کنید."
+    ),
+    "Tip · Fix: preview changes; write only to a new GeoPackage copy.": (
+        "راهنما · اصلاح: تغییرات را پیش‌نمایش کنید؛ فقط روی کپی GeoPackage بنویسید."
+    ),
+    "Tip · Report: export free HTML/CSV — not an official seal.": (
+        "راهنما · گزارش: HTML/CSV رایگان بگیرید — مهر رسمی نیست."
+    ),
+    "API key stored securely.": "کلید ذخیره شد.",
+    "API key stored securely. You can run Test connection now.": (
+        "کلید ذخیره شد. می‌توانید تست اتصال را بزنید."
+    ),
+    "API key saved. You can run Test connection.": (
+        "کلید ذخیره شد. می‌توانید تست اتصال را بزنید."
+    ),
+    "API key kept for this QGIS session only (Auth Manager could not "
+    "persist it). You can run Test connection now. For permanent storage, "
+    "unlock Settings → Options → Authentication and store the key again.": (
+        "کلید فقط تا بستن QGIS نگه داشته شد. برای ذخیره دائمی: "
+        "Options → Authentication را باز کنید و دوباره ذخیره کنید."
+    ),
+    "Key works only until QGIS closes. "
+    "For permanent save: unlock Options → Authentication, then store again.": (
+        "کلید فقط تا بستن QGIS کار می‌کند. "
+        "برای ذخیره دائمی: Options → Authentication را باز کنید و دوباره ذخیره کنید."
+    ),
+    "Paste your API key first (empty key only for localhost).": (
+        "ابتدا کلید API را وارد کنید (کلید خالی فقط برای localhost)."
+    ),
+    "Empty API key is only allowed for localhost providers. "
+    "Paste your API key, then store it.": (
+        "کلید خالی فقط برای سرور محلی مجاز است. کلید را وارد و ذخیره کنید."
+    ),
+    "Key was not saved. Unlock QGIS → Options → Authentication, then store again.": (
+        "کلید ذخیره نشد. Options → Authentication را باز کنید و دوباره ذخیره کنید."
+    ),
+    "Key save did not stick. Unlock QGIS Authentication "
+    "(Settings → Options → Authentication), then store the key again.": (
+        "ذخیره کلید ماندگار نشد. Options → Authentication را باز کنید و دوباره ذخیره کنید."
+    ),
     # ----- account page -----
     "Sign-in uses a one-time device code in your browser.": (
         "ورود با یک کد یک‌بارمصرف در مرورگر انجام می‌شود."
     ),
+    "Sign in with a one-time code in your browser — the plugin never asks for your password.": (
+        "با یک کد یک‌بارمصرف در مرورگر وارد شوید — افزونه هرگز رمز عبور نمی‌پرسد."
+    ),
     "Not signed in. Offline free features need no account.": (
         "وارد نشده‌اید. قابلیت‌های رایگان آفلاین به حساب نیاز ندارند."
+    ),
+    "Not signed in. Free offline features work without an account.": (
+        "وارد نشده‌اید. قابلیت‌های رایگان آفلاین بدون حساب کار می‌کنند."
     ),
     "Credits balance: —": "مانده اعتبار: —",
     "Sign in": "ورود",
@@ -369,5 +573,86 @@ FA: dict[str, str] = {
         "</ol>"
         "<p>با قواعد دستی کاملاً آفلاین کار می‌کند. یک GeoPackage نمونه در sample_data موجود است.</p>"
         "<p>حریم خصوصی: قبل از هر ارسال شبکه رضایت لازم است. پشتیبانی: صفحه اصلی پروژه.</p>"
+    ),
+    "<h3>GeoDoctor AI</h3>"
+    "<p>Check spatial data against a client specification before you deliver.</p>"
+    "<p><b>Quick start</b></p>"
+    "<ol>"
+    "<li><b>Data</b> — select layers and profile them.</li>"
+    "<li><b>Rules</b> — add offline rules, or optionally extract from a specification with your AI.</li>"
+    "<li><b>Check</b> — run local checks and review findings.</li>"
+    "<li><b>Fix</b> — preview safe fixes and write a new GeoPackage copy.</li>"
+    "<li><b>Report</b> — export free HTML/CSV (not an official certification).</li>"
+    "</ol>"
+    "<p>Manual rules work fully offline. A sample GeoPackage is under sample_data.</p>"
+    "<p>Privacy: nothing is sent until you consent. Keys stay in QGIS Authentication. Support: project homepage.</p>": (
+        "<h3>GeoDoctor AI</h3>"
+        "<p>داده مکانی را قبل از تحویل، در برابر مشخصات کارفرما بررسی کنید.</p>"
+        "<p><b>شروع سریع</b></p>"
+        "<ol>"
+        "<li><b>داده</b> — لایه‌ها را انتخاب کنید و پروفایل بگیرید.</li>"
+        "<li><b>قواعد</b> — قواعد آفلاین اضافه کنید، یا در صورت نیاز با AI از مشخصات استخراج کنید.</li>"
+        "<li><b>بررسی</b> — بررسی محلی را اجرا کنید و یافته‌ها را مرور کنید.</li>"
+        "<li><b>اصلاح</b> — اصلاح امن را پیش‌نمایش کنید و کپی GeoPackage جدید بنویسید.</li>"
+        "<li><b>گزارش</b> — HTML/CSV رایگان بگیرید (گواهی رسمی نیست).</li>"
+        "</ol>"
+        "<p>با قواعد دستی کاملاً آفلاین کار می‌کند. نمونه GeoPackage در sample_data است.</p>"
+        "<p>حریم خصوصی: تا رضایت ندهید چیزی ارسال نمی‌شود. کلیدها در Authentication کیو‌جی‌آی‌اس می‌مانند. پشتیبانی: صفحه اصلی پروژه.</p>"
+    ),
+    "<h3>GeoDoctor AI — Help</h3>"
+    "<p>Check spatial data against a client specification before you deliver. "
+    "The free core runs on your computer.</p>"
+    "<h4>Quick start</h4>"
+    "<ol>"
+    "<li><b>Data</b> — select vector layers and run Profile &amp; continue.</li>"
+    "<li><b>Rules</b> — add offline rules, or optionally extract from a specification with your AI.</li>"
+    "<li><b>Check</b> — run local checks and review each finding.</li>"
+    "<li><b>Fix</b> — preview safe fixes; write only a new GeoPackage copy.</li>"
+    "<li><b>Report</b> — export free HTML/CSV (working report, not an official seal).</li>"
+    "</ol>"
+    "<h4>AI (optional)</h4>"
+    "<ul>"
+    "<li>Set Base URL and Model in Settings.</li>"
+    "<li>Remote hosts need an API key stored in QGIS Authentication.</li>"
+    "<li>Permanent key path: Settings → Options → Authentication (unlock) → Store API key.</li>"
+    "<li>Use Test connection before extract. Specification text is sent only after consent.</li>"
+    "</ul>"
+    "<h4>Privacy &amp; safety</h4>"
+    "<ul>"
+    "<li>Nothing leaves this PC until you review the payload and allow once.</li>"
+    "<li>Keys are never stored in plain project settings, logs, or reports.</li>"
+    "<li>Fixes never overwrite source layers — only a new GeoPackage.</li>"
+    "</ul>"
+    "<h4>Account (optional)</h4>"
+    "<p>Sign-in uses a one-time browser code. The plugin never asks for your website password. "
+    "Offline features work without an account.</p>"
+    "<p>Sample data: <code>sample_data</code> in the plugin folder. Support: project homepage.</p>": (
+        "<h3>GeoDoctor AI — راهنما</h3>"
+        "<p>داده مکانی را قبل از تحویل با مشخصات کارفرما بسنجید. هسته رایگان روی رایانه شما اجرا می‌شود.</p>"
+        "<h4>شروع سریع</h4>"
+        "<ol>"
+        "<li><b>داده</b> — لایه‌های برداری را انتخاب و «پروفایل و ادامه» را بزنید.</li>"
+        "<li><b>قواعد</b> — قواعد آفلاین اضافه کنید، یا در صورت نیاز با AI از مشخصات استخراج کنید.</li>"
+        "<li><b>بررسی</b> — چک محلی را اجرا کنید و هر یافته را مرور کنید.</li>"
+        "<li><b>اصلاح</b> — اصلاح امن را پیش‌نمایش کنید؛ فقط کپی GeoPackage جدید بنویسید.</li>"
+        "<li><b>گزارش</b> — HTML/CSV رایگان بگیرید (گزارش کاری؛ مهر رسمی نیست).</li>"
+        "</ol>"
+        "<h4>هوش مصنوعی (اختیاری)</h4>"
+        "<ul>"
+        "<li>آدرس پایه و مدل را در تنظیمات وارد کنید.</li>"
+        "<li>میزبان راه دور به کلید API در Authentication کیو‌جی‌آی‌اس نیاز دارد.</li>"
+        "<li>مسیر ذخیره دائمی: Settings ← Options ← Authentication (باز کردن قفل) ← ذخیره کلید.</li>"
+        "<li>قبل از استخراج «تست اتصال» را بزنید. متن مشخصات فقط بعد از رضایت ارسال می‌شود.</li>"
+        "</ul>"
+        "<h4>حریم خصوصی و ایمنی</h4>"
+        "<ul>"
+        "<li>تا مرور محتوا و اجازه یک‌باره، چیزی از این رایانه خارج نمی‌شود.</li>"
+        "<li>کلید در تنظیمات ساده پروژه، لاگ یا گزارش ذخیره نمی‌شود.</li>"
+        "<li>اصلاحات لایه منبع را بازنویسی نمی‌کنند — فقط GeoPackage جدید.</li>"
+        "</ul>"
+        "<h4>حساب (اختیاری)</h4>"
+        "<p>ورود با کد یک‌بارمصرف مرورگر است. افزونه رمز وب‌سایت را نمی‌پرسد. "
+        "قابلیت‌های آفلاین بدون حساب کار می‌کنند.</p>"
+        "<p>داده نمونه: پوشه <code>sample_data</code>. پشتیبانی: صفحه اصلی پروژه.</p>"
     ),
 }

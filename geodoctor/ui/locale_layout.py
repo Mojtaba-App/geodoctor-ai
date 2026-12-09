@@ -22,6 +22,7 @@ from qgis.PyQt.QtWidgets import (
 
 PROP_FORCE_LTR = "geodoctorForceLtr"
 PROP_CENTER = "geodoctorCenter"
+PROP_RICH_RTL = "geodoctorRichRtl"
 
 
 def mark_ltr(*widgets) -> None:
@@ -40,12 +41,24 @@ def mark_centered(*widgets) -> None:
         widget.setAlignment(Qt.AlignCenter)
 
 
+def mark_rich_text_locale(*widgets) -> None:
+    """Help/docs browsers manage their own HTML direction — skip setAlignment."""
+    for widget in widgets:
+        if widget is None:
+            continue
+        widget.setProperty(PROP_RICH_RTL, True)
+
+
 def _is_force_ltr(widget: QWidget) -> bool:
     return bool(widget.property(PROP_FORCE_LTR))
 
 
 def _is_centered(widget: QWidget) -> bool:
     return bool(widget.property(PROP_CENTER))
+
+
+def _is_rich_locale(widget: QWidget) -> bool:
+    return bool(widget.property(PROP_RICH_RTL))
 
 
 def text_alignment_for(language: str) -> Qt.AlignmentFlag:
@@ -104,10 +117,14 @@ def apply_locale_layout(root: QWidget, language: str) -> None:
                 widget.setAlignment(local_align)
 
         elif isinstance(widget, (QPlainTextEdit, QTextEdit)):
-            try:
-                widget.setAlignment(local_align)
-            except Exception:
+            # Rich-help browsers set dir/align via HTML + QTextOption; don't override.
+            if _is_rich_locale(widget):
                 pass
+            else:
+                try:
+                    widget.setAlignment(local_align)
+                except Exception:
+                    pass
 
         elif isinstance(widget, QListWidget):
             for index in range(widget.count()):
@@ -149,9 +166,26 @@ def apply_locale_layout(root: QWidget, language: str) -> None:
 
 
 def wrap_rich_text(html: str, language: str) -> str:
+    """Wrap HTML so Qt rich-text (QLabel / QTextBrowser) respects FA RTL.
+
+    Qt often keeps ``<ul>/<ol>`` LTR unless *every* block carries ``dir``/``align``.
+    """
     body = (html or "").strip()
     if not body:
         return body
     if language == "fa":
-        return f'<div dir="rtl" style="text-align: right;">{body}</div>'
-    return f'<div dir="ltr" style="text-align: left;">{body}</div>'
+        # Stamp plain block tags so list markers and paragraphs stay on the right.
+        for tag in ("h3", "h4", "p", "ul", "ol", "li"):
+            body = body.replace(f"<{tag}>", f'<{tag} dir="rtl" align="right">')
+        return (
+            '<html><body dir="rtl" style="direction:rtl; text-align:right;">'
+            f'<div dir="rtl" align="right" style="direction:rtl; text-align:right; width:100%;">'
+            f"{body}"
+            "</div></body></html>"
+        )
+    return (
+        '<html><body dir="ltr" style="direction:ltr; text-align:left;">'
+        f'<div dir="ltr" align="left" style="direction:ltr; text-align:left; width:100%;">'
+        f"{body}"
+        "</div></body></html>"
+    )

@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 from typing import Callable, Optional
 
+from ..core.api_config import resolve_verification_url
 from .client import ApiError, GeoDoctorApiClient
 
 
@@ -23,7 +24,15 @@ def run_device_login(
     issued = client.create_device_code(client_name)
     device_code = str(issued["device_code"])
     user_code = str(issued["user_code"])
-    verification = str(issued.get("verification_url") or "/device")
+    verification = resolve_verification_url(
+        str(issued.get("verification_url") or "/device"),
+        client.base_url,
+    )
+    if not verification:
+        raise ApiError(
+            "Device verification URL is missing or unsafe.",
+            code="invalid_verification_url",
+        )
     expires_in = int(issued.get("expires_in") or 600)
     interval = max(2, int(issued.get("interval") or 3))
     on_user_code(user_code, verification, expires_in)
