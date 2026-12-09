@@ -496,13 +496,26 @@ FA: dict[str, str] = {
     "Sign in with a one-time code in your browser — the plugin never asks for your password.": (
         "با یک کد یک‌بارمصرف در مرورگر وارد شوید — افزونه هرگز رمز عبور نمی‌پرسد."
     ),
+    "Cloud sign-in uses a one-time browser code. "
+    "The plugin never asks for your password.": (
+        "ورود ابری با یک کد یک‌بارمصرف در مرورگر است. افزونه هرگز رمز عبور نمی‌پرسد."
+    ),
+    "1) Start sign-in here  ·  2) Confirm the code on the website  ·  "
+    "3) This panel updates automatically": (
+        "۱) اینجا ورود را شروع کنید  ·  ۲) کد را در وب‌سایت تأیید کنید  ·  "
+        "۳) این پنل خودش به‌روز می‌شود"
+    ),
+    "Your password stays in the browser. Tokens are stored in QGIS Authentication.": (
+        "رمز فقط در مرورگر می‌ماند. توکن در Authentication کیو‌جی‌آی‌اس ذخیره می‌شود."
+    ),
     "Not signed in. Offline free features need no account.": (
         "وارد نشده‌اید. قابلیت‌های رایگان آفلاین به حساب نیاز ندارند."
     ),
     "Not signed in. Free offline features work without an account.": (
         "وارد نشده‌اید. قابلیت‌های رایگان آفلاین بدون حساب کار می‌کنند."
     ),
-    "Credits balance: —": "مانده اعتبار: —",
+    "Credits balance: —": "موجودی اعتبار: —",
+    "Account credits: —": "موجودی اعتبار: —",
     "Sign in": "ورود",
     "Refresh balance": "بروزرسانی موجودی",
     "Buy credits": "خرید اعتبار",
@@ -513,12 +526,44 @@ FA: dict[str, str] = {
         "سرویس‌های حساب ابری هنوز در دسترس نیستند."
     ),
     "API URL is not configured.": "آدرس API پیکربندی نشده است.",
+    "Enable local / developer cloud API in Settings, or wait for the public service.": (
+        "در تنظیمات API لوکال/توسعه‌دهنده را فعال کنید، یا منتظر سرویس عمومی بمانید."
+    ),
     "Signed in as {email}": "وارد شده‌اید: {email}",
-    "Credits balance: {n}": "مانده اعتبار: {n}",
+    "Credits balance: {n}": "موجودی اعتبار: {n}",
+    "Account credits: {n}": "موجودی اعتبار: {n}",
     "User code: {code}\nOpen: {url}\nExpires in {sec}s": (
         "کد کاربر: {code}\nباز کنید: {url}\nانقضا: {sec} ثانیه"
     ),
+    "One-time sign-in code": "کد یک‌بارمصرف ورود",
+    "Open in browser: {url}": "در مرورگر باز کنید: {url}",
+    "Code valid for {clock} ({sec}s)": "اعتبار کد: {clock} ({sec} ثانیه)",
+    "Keep this panel open. After browser approval, access appears here.": (
+        "این پنل را باز بگذارید. پس از تأیید در مرورگر، دسترسی اینجا ظاهر می‌شود."
+    ),
+    "Waiting for browser approval… Keep this panel open.": (
+        "در انتظار تأیید مرورگر… این پنل را باز بگذارید."
+    ),
     "Approve this code in the browser, then wait…": "کد را در مرورگر تأیید کنید و منتظر بمانید…",
+    "This sign-in code expired (~10 min). Start sign-in again.": (
+        "کد ورود منقضی شد (حدود ۱۰ دقیقه). دوباره ورود را شروع کنید."
+    ),
+    "This sign-in code was already used. Start again.": (
+        "این کد قبلاً استفاده شده. دوباره شروع کنید."
+    ),
+    "Unknown sign-in code. Start sign-in again.": (
+        "کد ورود ناشناخته است. دوباره ورود را شروع کنید."
+    ),
+    "Too many attempts. Wait a moment and try again.": (
+        "تلاش‌های زیاد. کمی صبر کنید و دوباره امتحان کنید."
+    ),
+    "Cannot reach the account server. Check the local web server.": (
+        "به سرور حساب دسترسی نیست. وب سرور لوکال را بررسی کنید."
+    ),
+    "Sign-in failed: empty token from server.": "ورود ناموفق: توکن خالی از سرور.",
+    "Sign-in cancelled.": "ورود لغو شد.",
+    "Account request failed.": "درخواست حساب ناموفق بود.",
+    "Device code expired": "کد دستگاه منقضی شد",
     "Signed in.": "ورود انجام شد.",
     # ----- consent dialog -----
     "Consent to send data": "رضایت برای ارسال داده",

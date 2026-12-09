@@ -23,7 +23,8 @@ class I18nTests(unittest.TestCase):
         self.assertEqual(t("Settings", "fa"), "تنظیمات")
         self.assertEqual(t("Back to workflow", "fa"), "بازگشت به جریان کار")
         self.assertIn("Settings", FA)
-        self.assertEqual(t("Credits balance: {n}", "fa", n=12), "مانده اعتبار: 12")
+        self.assertEqual(t("Account credits: {n}", "fa", n=12), "موجودی اعتبار: 12")
+        self.assertIn("موجودی اعتبار", t("Credits balance: {n}", "fa", n=12))
 
     def test_updated_copy_present(self):
         self.assertIn(

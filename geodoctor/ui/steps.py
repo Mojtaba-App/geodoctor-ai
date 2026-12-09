@@ -30,6 +30,7 @@ from ..core.api_config import is_developer_mode
 from ..core.i18n import resolve_ui_language, t
 from .bidi import ui_text
 from .icons import (
+    icon_account,
     icon_apply,
     icon_key,
     icon_section_about,
@@ -858,18 +859,67 @@ class AccountPage(QWidget):
         root.setContentsMargins(8, 8, 12, 20)
         root.setSpacing(10)
         _prepare_scroll_body(body, root)
+
+        self.heading = _section_heading(body, icon=icon_account())
+        root.addWidget(self.heading)
+
+        intro_frame = _section_frame(body)
+        intro_l = QVBoxLayout(intro_frame)
+        intro_l.setContentsMargins(10, 10, 10, 10)
+        intro_l.setSpacing(6)
         self.intro = QLabel()
         self.intro.setWordWrap(True)
-        root.addWidget(self.intro)
+        intro_l.addWidget(self.intro)
+        self.steps_hint = QLabel()
+        self.steps_hint.setWordWrap(True)
+        self.steps_hint.setObjectName("geodoctorMuted")
+        intro_l.addWidget(self.steps_hint)
+        self.privacy_hint = QLabel()
+        self.privacy_hint.setWordWrap(True)
+        intro_l.addWidget(self.privacy_hint)
+        root.addWidget(intro_frame)
+
         self.status_label = QLabel()
         self.status_label.setWordWrap(True)
+        self.status_label.setStyleSheet("font-weight: 600;")
         root.addWidget(self.status_label)
+
         self.balance_label = QLabel()
+        self.balance_label.setWordWrap(True)
         root.addWidget(self.balance_label)
-        self.user_code_label = QLabel("")
-        self.user_code_label.setWordWrap(True)
-        self.user_code_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        root.addWidget(self.user_code_label)
+
+        # Waiting panel (device code) — structured, not a raw dump
+        self.code_panel = _section_frame(body)
+        self.code_panel.setVisible(False)
+        code_l = QVBoxLayout(self.code_panel)
+        code_l.setContentsMargins(10, 10, 10, 10)
+        code_l.setSpacing(8)
+        self.code_caption = QLabel()
+        self.code_caption.setWordWrap(True)
+        code_l.addWidget(self.code_caption)
+        self.code_value = QLabel("")
+        self.code_value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.code_value.setAlignment(Qt.AlignCenter)
+        self.code_value.setStyleSheet(
+            "font-size: 18pt; font-weight: 700; letter-spacing: 0.12em; padding: 8px;"
+        )
+        _ltr(self.code_value)
+        code_l.addWidget(self.code_value)
+        self.verify_url_label = QLabel("")
+        self.verify_url_label.setWordWrap(True)
+        self.verify_url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        _ltr(self.verify_url_label)
+        code_l.addWidget(self.verify_url_label)
+        self.countdown_label = QLabel("")
+        self.countdown_label.setWordWrap(True)
+        code_l.addWidget(self.countdown_label)
+        self.wait_hint = QLabel()
+        self.wait_hint.setWordWrap(True)
+        code_l.addWidget(self.wait_hint)
+        root.addWidget(self.code_panel)
+
+        # Backward-compatible alias used by older controller paths
+        self.user_code_label = self.code_value
 
         wait_row = QHBoxLayout()
         self.copy_code_btn = QPushButton(self)
@@ -895,6 +945,35 @@ class AccountPage(QWidget):
         self.set_signed_out()
         self.retranslate_ui(self._lang)
 
+    def set_device_session(
+        self,
+        *,
+        user_code: str,
+        verification_url: str,
+        remaining_seconds: int,
+        language: Optional[str] = None,
+    ) -> None:
+        lang = language or self._lang
+        tr = lambda s: _tr(s, lang)
+        self.code_value.setText(user_code)
+        self.verify_url_label.setText(
+            tr("Open in browser: {url}").format(url=verification_url)
+        )
+        self.set_countdown(remaining_seconds, language=lang)
+
+    def set_countdown(self, remaining_seconds: int, language: Optional[str] = None) -> None:
+        lang = language or self._lang
+        tr = lambda s: _tr(s, lang)
+        sec = max(0, int(remaining_seconds))
+        mins, rem = divmod(sec, 60)
+        clock = f"{mins}:{rem:02d}"
+        self.countdown_label.setText(
+            tr("Code valid for {clock} ({sec}s)").format(
+                clock=localize_ui_number(clock, lang),
+                sec=localize_ui_number(sec, lang),
+            )
+        )
+
     def set_signed_out(self) -> None:
         self.copy_code_btn.setVisible(False)
         self.open_browser_btn.setVisible(False)
@@ -903,7 +982,11 @@ class AccountPage(QWidget):
         self.buy_btn.setVisible(False)
         self.logout_btn.setVisible(False)
         self.login_btn.setVisible(True)
-        self.user_code_label.setText("")
+        self.code_panel.setVisible(False)
+        self.code_value.setText("")
+        self.verify_url_label.setText("")
+        self.countdown_label.setText("")
+        self.balance_label.setVisible(True)
 
     def set_waiting(self) -> None:
         self.login_btn.setVisible(False)
@@ -913,6 +996,8 @@ class AccountPage(QWidget):
         self.refresh_btn.setVisible(False)
         self.buy_btn.setVisible(False)
         self.logout_btn.setVisible(False)
+        self.code_panel.setVisible(True)
+        self.balance_label.setVisible(False)
 
     def set_signed_in(self) -> None:
         self.login_btn.setVisible(False)
@@ -922,18 +1007,37 @@ class AccountPage(QWidget):
         self.refresh_btn.setVisible(True)
         self.buy_btn.setVisible(True)
         self.logout_btn.setVisible(True)
+        self.code_panel.setVisible(False)
+        self.balance_label.setVisible(True)
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
         tr = lambda s: _tr(s, self._lang)
         btn = lambda s: _btn(s, self._lang)
+        self.heading.setText(tr("Account"))
         self.intro.setText(
-            tr("Sign in with a one-time code in your browser — the plugin never asks for your password.")
+            tr(
+                "Cloud sign-in uses a one-time browser code. "
+                "The plugin never asks for your password."
+            )
+        )
+        self.steps_hint.setText(
+            tr(
+                "1) Start sign-in here  ·  2) Confirm the code on the website  ·  "
+                "3) This panel updates automatically"
+            )
+        )
+        self.privacy_hint.setText(
+            tr("Your password stays in the browser. Tokens are stored in QGIS Authentication.")
         )
         self.status_label.setText(
             tr("Not signed in. Free offline features work without an account.")
         )
-        self.balance_label.setText(tr("Credits balance: —"))
+        self.balance_label.setText(tr("Account credits: —"))
+        self.code_caption.setText(tr("One-time sign-in code"))
+        self.wait_hint.setText(
+            tr("Keep this panel open. After browser approval, access appears here.")
+        )
         self.login_btn.setText(btn("Sign in"))
         self.refresh_btn.setText(btn("Refresh balance"))
         self.buy_btn.setText(btn("Buy credits"))

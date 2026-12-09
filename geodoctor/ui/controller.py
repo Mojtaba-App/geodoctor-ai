@@ -109,6 +109,7 @@ class DockController:
         self._device_deadline: float = 0.0
         self._device_cancel: bool = False
         self._device_timer: Optional[QTimer] = None
+        self._device_ui_timer: Optional[QTimer] = None
 
         # Stepper clicks go through gated navigation.
         dock.on_step_request = self.request_step
@@ -1489,12 +1490,13 @@ class DockController:
         try:
             issued = client.create_device_code(f"QGIS-GeoDoctor/{PLUGIN_VERSION}")
         except ApiError as exc:
-            account.status_label.setText(str(exc))
+            msg = self._friendly_api_error(exc)
+            account.status_label.setText(msg)
             account.set_signed_out()
             self.refresh_account()
             self.iface.messageBar().pushMessage(
                 self._t("GeoDoctor AI"),
-                str(exc),
+                msg,
                 level=Qgis.Warning,
                 duration=8,
             )
@@ -1513,21 +1515,44 @@ class DockController:
         self._device_code = str(issued.get("device_code") or "")
         self._pending_user_code = user_code
         self._pending_verification_url = verification
-        self._device_deadline = time.time() + expires_in
+        self._device_deadline = time.time() + max(30, expires_in)
         self._device_cancel = False
-        account.user_code_label.setText(
-            self._t(
-                "User code: {code}\nOpen: {url}\nExpires in {sec}s"
-            ).format(code=user_code, url=verification, sec=expires_in)
+        account.set_device_session(
+            user_code=user_code,
+            verification_url=verification,
+            remaining_seconds=expires_in,
         )
         account.status_label.setText(
-            self._t("Approve this code in the browser, then wait…")
+            self._t("Waiting for browser approval… Keep this panel open.")
         )
         account.set_waiting()
         self._device_timer = QTimer(self.dock)
         self._device_timer.setInterval(interval * 1000)
         self._device_timer.timeout.connect(self._on_device_poll_tick)
         self._device_timer.start()
+        self._device_ui_timer = QTimer(self.dock)
+        self._device_ui_timer.setInterval(1000)
+        self._device_ui_timer.timeout.connect(self._on_device_countdown_tick)
+        self._device_ui_timer.start()
+
+    def _friendly_api_error(self, exc: ApiError) -> str:
+        code = (exc.code or "").lower()
+        mapping = {
+            "expired": self._t("This sign-in code expired (~10 min). Start sign-in again."),
+            "already_consumed": self._t("This sign-in code was already used. Start again."),
+            "unknown_device_code": self._t("Unknown sign-in code. Start sign-in again."),
+            "rate_limited": self._t("Too many attempts. Wait a moment and try again."),
+            "network_error": self._t("Cannot reach the account server. Check the local web server."),
+            "invalid_verification_url": self._t("Device verification URL is missing or unsafe."),
+            "empty_token": self._t("Sign-in failed: empty token from server."),
+            "cancelled": self._t("Sign-in cancelled."),
+        }
+        if code in mapping:
+            return mapping[code]
+        text = str(exc).strip()
+        if text.lower() in mapping:
+            return mapping[text.lower()]
+        return text or self._t("Account request failed.")
 
     def _stop_device_timer(self) -> None:
         if self._device_timer is not None:
@@ -1538,8 +1563,25 @@ class DockController:
                 pass
             self._device_timer.deleteLater()
             self._device_timer = None
+        if self._device_ui_timer is not None:
+            self._device_ui_timer.stop()
+            try:
+                self._device_ui_timer.timeout.disconnect(self._on_device_countdown_tick)
+            except (TypeError, RuntimeError):
+                pass
+            self._device_ui_timer.deleteLater()
+            self._device_ui_timer = None
         self._device_code = ""
         self._device_deadline = 0.0
+
+    def _on_device_countdown_tick(self) -> None:
+        if self._device_deadline <= 0:
+            return
+        remaining = int(self._device_deadline - time.time())
+        self.dock.account_page.set_countdown(remaining)
+        if remaining <= 0 and self._device_timer is not None:
+            # Let the poll timer handle expiry messaging once.
+            return
 
     def _on_device_poll_tick(self) -> None:
         account = self.dock.account_page
@@ -1552,12 +1594,13 @@ class DockController:
             return
         if time.time() >= self._device_deadline:
             self._stop_device_timer()
-            account.status_label.setText(self._t("Device code expired"))
+            msg = self._t("This sign-in code expired (~10 min). Start sign-in again.")
+            account.status_label.setText(msg)
             account.set_signed_out()
             self.refresh_account()
             self.iface.messageBar().pushMessage(
                 self._t("GeoDoctor AI"),
-                self._t("Device code expired"),
+                msg,
                 level=Qgis.Warning,
                 duration=8,
             )
@@ -1572,12 +1615,13 @@ class DockController:
             status, data = self._api_client().poll_device_code(self._device_code)
         except ApiError as exc:
             self._stop_device_timer()
-            account.status_label.setText(str(exc))
+            msg = self._friendly_api_error(exc)
+            account.status_label.setText(msg)
             account.set_signed_out()
             self.refresh_account()
             self.iface.messageBar().pushMessage(
                 self._t("GeoDoctor AI"),
-                str(exc),
+                msg,
                 level=Qgis.Warning,
                 duration=8,
             )
@@ -1587,14 +1631,14 @@ class DockController:
         token = str(data.get("access_token") or "")
         self._stop_device_timer()
         if not token:
-            account.status_label.setText(self._t("Empty token"))
+            msg = self._t("Sign-in failed: empty token from server.")
+            account.status_label.setText(msg)
             account.set_signed_out()
             self.refresh_account()
             return
         store_access_token(token, origin=base)
         self._pending_user_code = ""
         self._pending_verification_url = ""
-        account.user_code_label.setText("")
         account.set_signed_in()
         self.refresh_account()
         self.iface.messageBar().pushMessage(
@@ -1629,9 +1673,11 @@ class DockController:
             account.status_label.setText(
                 self._t("Cloud account services are not available yet.")
             )
-            account.balance_label.setText(self._t("Credits balance: —"))
+            account.balance_label.setText(self._t("Account credits: —"))
             account.login_btn.setEnabled(False)
-            account.login_btn.setToolTip(self._t("API URL is not configured."))
+            account.login_btn.setToolTip(
+                self._t("Enable local / developer cloud API in Settings, or wait for the public service.")
+            )
             account.set_signed_out()
             return
         account.login_btn.setEnabled(True)
@@ -1641,7 +1687,7 @@ class DockController:
             account.status_label.setText(
                 self._t("Not signed in. Free offline features work without an account.")
             )
-            account.balance_label.setText(self._t("Credits balance: —"))
+            account.balance_label.setText(self._t("Account credits: —"))
             account.set_signed_out()
             return
         account.set_signed_in()
@@ -1651,11 +1697,11 @@ class DockController:
                 self._t("Signed in as {email}").format(email=me.get("email", "—"))
             )
             account.balance_label.setText(
-                self._t("Credits balance: {n}").format(n=me.get("credits_balance", "—"))
+                self._t("Account credits: {n}").format(n=me.get("credits_balance", "—"))
             )
         except ApiError as exc:
-            account.status_label.setText(str(exc))
-            account.balance_label.setText(self._t("Credits balance: —"))
+            account.status_label.setText(self._friendly_api_error(exc))
+            account.balance_label.setText(self._t("Account credits: —"))
 
     def account_logout(self) -> None:
         base = self._api_base_url()
