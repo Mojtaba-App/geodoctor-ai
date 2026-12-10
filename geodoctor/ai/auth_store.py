@@ -12,6 +12,7 @@ from typing import Optional, Tuple
 from qgis.core import QgsApplication, QgsAuthMethodConfig, QgsSettings
 
 from ..core.settings_keys import KEY_AI_AUTHCFG
+from .key_policy import KEY_STATE_NONE, KEY_STATE_SESSION, KEY_STATE_STORED
 
 AUTH_CONFIG_NAME = "GeoDoctor AI provider key"
 
@@ -289,3 +290,33 @@ def load_api_key(settings: Optional[QgsSettings] = None) -> str:
 
 def has_stored_api_key(settings: Optional[QgsSettings] = None) -> bool:
     return bool(load_api_key(settings))
+
+
+def api_key_storage_state(settings: Optional[QgsSettings] = None) -> str:
+    """``stored`` / ``session`` / ``none`` without decrypting or prompting for the master password."""
+    settings = settings or QgsSettings()
+    cfg_id = get_authcfg_id(settings)
+    if cfg_id:
+        try:
+            if _config_known(_auth_manager(), cfg_id) is not False:
+                return KEY_STATE_STORED
+        except RuntimeError:
+            pass
+    return KEY_STATE_SESSION if get_session_api_key() else KEY_STATE_NONE
+
+
+def remove_api_key(settings: Optional[QgsSettings] = None) -> bool:
+    """Forget the key: session copy, plugin pointer and the GeoDoctor auth config entry."""
+    settings = settings or QgsSettings()
+    clear_session_api_key()
+    cfg_id = get_authcfg_id(settings)
+    removed = True
+    if cfg_id:
+        try:
+            auth = _auth_manager()
+            if _config_known(auth, cfg_id) is not False:
+                removed = bool(auth.removeAuthenticationConfig(cfg_id))
+        except Exception:  # noqa: BLE001
+            removed = False
+        clear_authcfg_id(settings)
+    return removed

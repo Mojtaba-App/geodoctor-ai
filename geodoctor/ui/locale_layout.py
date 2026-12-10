@@ -62,9 +62,10 @@ def _is_rich_locale(widget: QWidget) -> bool:
 
 
 def text_alignment_for(language: str) -> Qt.AlignmentFlag:
+    """Follow layout direction. AlignAbsolute pinned glyphs to one physical side and reversed marks."""
     if language == "fa":
-        return Qt.AlignRight | Qt.AlignAbsolute | Qt.AlignVCenter
-    return Qt.AlignLeft | Qt.AlignAbsolute | Qt.AlignVCenter
+        return Qt.AlignLeading | Qt.AlignVCenter
+    return Qt.AlignLeading | Qt.AlignVCenter
 
 
 def apply_locale_layout(root: QWidget, language: str) -> None:
@@ -110,7 +111,9 @@ def apply_locale_layout(root: QWidget, language: str) -> None:
             pass
 
         elif isinstance(widget, QComboBox):
-            pass
+            view = widget.view()
+            if view is not None:
+                view.setLayoutDirection(local_dir)
 
         elif isinstance(widget, (QLineEdit, QAbstractSpinBox)):
             if hasattr(widget, "setAlignment"):

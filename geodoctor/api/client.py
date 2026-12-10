@@ -8,9 +8,9 @@ import ssl
 import urllib.error
 import urllib.request
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlparse
 
 from ..core.api_config import api_origin, validate_cloud_api_url
+from ..core.version import PLUGIN_VERSION
 
 
 class ApiError(Exception):
@@ -18,6 +18,20 @@ class ApiError(Exception):
         super().__init__(message)
         self.status = status
         self.code = code
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Never follow redirects: urllib would copy Authorization to the new host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+def _build_opener(ctx: ssl.SSLContext) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(
+        _NoRedirectHandler(),
+        urllib.request.HTTPSHandler(context=ctx),
+    )
 
 
 class GeoDoctorApiClient:
@@ -61,7 +75,7 @@ class GeoDoctorApiClient:
         data = None
         headers = {
             "Accept": "application/json",
-            "User-Agent": "GeoDoctorAI-QGIS/0.7",
+            "User-Agent": f"GeoDoctorAI-QGIS/{PLUGIN_VERSION}",
         }
         if body is not None:
             data = json.dumps(body).encode("utf-8")
@@ -71,26 +85,27 @@ class GeoDoctorApiClient:
                 raise ApiError("Not signed in", status=401, code="unauthorized")
             headers["Authorization"] = f"Bearer {self.access_token}"
         req = urllib.request.Request(self._url(path), data=data, headers=headers, method=method)
-        ctx = ssl.create_default_context()
+        opener = _build_opener(ssl.create_default_context())
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout, context=ctx) as resp:
-                final_url = resp.geturl() if hasattr(resp, "geturl") else self.base_url
-                final_origin = api_origin(final_url)
-                request_origin = api_origin(self.base_url)
-                if auth and final_origin and request_origin and final_origin != request_origin:
-                    raise ApiError(
-                        "Refusing to send credentials to a different host after redirect.",
-                        code="redirect_blocked",
-                    )
+            with opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read().decode("utf-8") if resp.length != 0 else ""
                 status = getattr(resp, "status", 200) or 200
                 if not raw:
                     return status, {}
-                parsed = json.loads(raw)
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise ApiError("Invalid JSON from server", status=status, code="bad_response") from exc
                 return status, parsed if isinstance(parsed, dict) else {}
         except ApiError:
             raise
         except urllib.error.HTTPError as e:
+            if 300 <= e.code < 400:
+                raise ApiError(
+                    "Refusing to follow a redirect from the API server.",
+                    status=e.code,
+                    code="redirect_blocked",
+                ) from e
             raw = e.read().decode("utf-8", errors="replace")
             try:
                 payload = json.loads(raw) if raw else {}
@@ -98,16 +113,18 @@ class GeoDoctorApiClient:
                 payload = {}
             err = payload.get("error") if isinstance(payload, dict) else None
             code = err.get("code", "http_error") if isinstance(err, dict) else "http_error"
-            msg = err.get("message", str(e)) if isinstance(err, dict) else str(e)
-            raise ApiError(msg, status=e.code, code=str(code)) from e
+            msg = err.get("message", f"HTTP {e.code}") if isinstance(err, dict) else f"HTTP {e.code}"
+            raise ApiError(str(msg), status=e.code, code=str(code)) from e
         except urllib.error.URLError as e:
             raise ApiError(f"Network error: {e.reason}", code="network_error") from e
+        except (TimeoutError, OSError) as e:
+            raise ApiError(f"Network error: {e}", code="network_error") from e
 
     def health(self) -> dict:
         _status, data = self._request("GET", "/health")
         return data
 
-    def create_device_code(self, client_name: str, client_version: str = "0.7.0") -> dict:
+    def create_device_code(self, client_name: str, client_version: str = PLUGIN_VERSION) -> dict:
         _s, data = self._request(
             "POST",
             "/auth/device/code",

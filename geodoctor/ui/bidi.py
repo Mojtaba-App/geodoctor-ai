@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import re
 
-RLM = "\u200f"
 FSI = "\u2068"
 PDI = "\u2069"
 

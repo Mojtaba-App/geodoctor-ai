@@ -180,6 +180,7 @@ class GeoDoctorPlugin:
             self._apply_dock_font()
             if self.controller is not None:
                 try:
+                    self.controller.refresh_localized_tables()
                     self.controller.refresh_account()
                 except Exception:
                     pass

@@ -40,12 +40,11 @@ class RuleEditorDialog(QDialog):
         mark_ltr(self.id_edit)
         self.type_combo = QComboBox(self)
         for rule_type in ALLOWED_RULE_TYPES:
-            self.type_combo.addItem(rule_type, rule_type)
-        mark_ltr(self.type_combo)
+            self.type_combo.addItem(t(rule_type, language), rule_type)
         self.active_cb = QCheckBox(t("Active", language), self)
         self.severity = QComboBox(self)
         for value in ("error", "warning", "info"):
-            self.severity.addItem(value, value)
+            self.severity.addItem(t(value, language), value)
         self.target = QLineEdit(self)
         self.target.setPlaceholderText("*")
         mark_ltr(self.target)
@@ -55,7 +54,7 @@ class RuleEditorDialog(QDialog):
         self.source = QPlainTextEdit(self)
         self.origin = QComboBox(self)
         for value in ("manual", "preset", "ai_proposed"):
-            self.origin.addItem(value, value)
+            self.origin.addItem(t(value, language), value)
 
         form.addRow(t("Id", language), self.id_edit)
         form.addRow(t("Type", language), self.type_combo)

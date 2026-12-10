@@ -341,6 +341,87 @@ def icon_key(size: int = 16) -> QIcon:
     return _paint_icon(size, _draw)
 
 
+def icon_save() -> QIcon:
+    return _theme("/mActionFileSave.svg", QStyle.SP_DialogSaveButton)
+
+
+def icon_refresh() -> QIcon:
+    return _theme("/mActionRefresh.svg", QStyle.SP_BrowserReload)
+
+
+def icon_copy() -> QIcon:
+    return _theme("/mActionEditCopy.svg", QStyle.SP_FileDialogDetailedView)
+
+
+def icon_cancel() -> QIcon:
+    return _style().standardIcon(QStyle.SP_DialogCancelButton)
+
+
+def icon_plug(size: int = 16) -> QIcon:
+    """Connection test."""
+
+    def _draw(p: QPainter, s: int) -> None:
+        pen = QPen(_ink(), max(1.3, s / 11.0))
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(QRectF(s * 0.30, s * 0.30, s * 0.40, s * 0.30), 2, 2)
+        p.drawLine(QPointF(s * 0.40, s * 0.30), QPointF(s * 0.40, s * 0.14))
+        p.drawLine(QPointF(s * 0.60, s * 0.30), QPointF(s * 0.60, s * 0.14))
+        p.drawLine(QPointF(s * 0.50, s * 0.60), QPointF(s * 0.50, s * 0.86))
+
+    return _paint_icon(size, _draw)
+
+
+def icon_sign_in(size: int = 16) -> QIcon:
+    def _draw(p: QPainter, s: int) -> None:
+        pen = QPen(_ink(), max(1.3, s / 11.0))
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        p.drawLine(QPointF(s * 0.58, s * 0.18), QPointF(s * 0.82, s * 0.18))
+        p.drawLine(QPointF(s * 0.82, s * 0.18), QPointF(s * 0.82, s * 0.82))
+        p.drawLine(QPointF(s * 0.82, s * 0.82), QPointF(s * 0.58, s * 0.82))
+        p.drawLine(QPointF(s * 0.16, s * 0.50), QPointF(s * 0.62, s * 0.50))
+        p.drawLine(QPointF(s * 0.48, s * 0.36), QPointF(s * 0.62, s * 0.50))
+        p.drawLine(QPointF(s * 0.48, s * 0.64), QPointF(s * 0.62, s * 0.50))
+
+    return _paint_icon(size, _draw)
+
+
+def icon_sign_out(size: int = 16) -> QIcon:
+    def _draw(p: QPainter, s: int) -> None:
+        pen = QPen(_muted(), max(1.3, s / 11.0))
+        pen.setCapStyle(Qt.RoundCap)
+        p.setPen(pen)
+        p.drawLine(QPointF(s * 0.42, s * 0.18), QPointF(s * 0.18, s * 0.18))
+        p.drawLine(QPointF(s * 0.18, s * 0.18), QPointF(s * 0.18, s * 0.82))
+        p.drawLine(QPointF(s * 0.18, s * 0.82), QPointF(s * 0.42, s * 0.82))
+        p.drawLine(QPointF(s * 0.38, s * 0.50), QPointF(s * 0.84, s * 0.50))
+        p.drawLine(QPointF(s * 0.70, s * 0.36), QPointF(s * 0.84, s * 0.50))
+        p.drawLine(QPointF(s * 0.70, s * 0.64), QPointF(s * 0.84, s * 0.50))
+
+    return _paint_icon(size, _draw)
+
+
+def icon_credits(size: int = 16) -> QIcon:
+    """Coin for credits / buy."""
+
+    def _draw(p: QPainter, s: int) -> None:
+        ink = _ink()
+        p.setPen(QPen(ink, max(1.3, s / 11.0)))
+        p.setBrush(QColor(ink.red(), ink.green(), ink.blue(), 30))
+        p.drawEllipse(QPointF(s / 2, s / 2), s * 0.34, s * 0.34)
+        p.drawLine(QPointF(s * 0.50, s * 0.30), QPointF(s * 0.50, s * 0.70))
+        p.drawLine(QPointF(s * 0.38, s * 0.42), QPointF(s * 0.62, s * 0.42))
+        p.drawLine(QPointF(s * 0.38, s * 0.58), QPointF(s * 0.62, s * 0.58))
+
+    return _paint_icon(size, _draw)
+
+
+def icon_browser(size: int = 16) -> QIcon:
+    return icon_section_language(size)
+
+
 STEP_ICONS = (
     icon_step_data,
     icon_step_rules,

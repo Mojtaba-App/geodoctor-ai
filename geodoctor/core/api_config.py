@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Optional
 from urllib.parse import urlparse
 
@@ -26,6 +27,13 @@ def is_developer_mode(settings) -> bool:
     if isinstance(raw, bool):
         return raw
     return str(raw).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def developer_ui_allowed(settings, environ=None) -> bool:
+    """Show developer/local API controls only in dev setups (env flag) or if already enabled."""
+    env = os.environ if environ is None else environ
+    flag = str(env.get("GEODOCTOR_DEV", "") or "").strip().lower()
+    return flag in {"1", "true", "yes", "on"} or is_developer_mode(settings)
 
 
 def is_loopback_host(host: str) -> bool:

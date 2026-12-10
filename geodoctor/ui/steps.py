@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtCore import Qt, QTimer
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -16,6 +16,7 @@ from qgis.PyQt.QtWidgets import (
     QLineEdit,
     QListWidget,
     QPlainTextEdit,
+    QProgressBar,
     QPushButton,
     QScrollArea,
     QSizePolicy,
@@ -26,13 +27,23 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
-from ..core.api_config import is_developer_mode
+from ..ai.key_policy import KEY_STATE_SESSION, KEY_STATE_STORED
+from ..core.api_config import developer_ui_allowed, is_developer_mode
 from ..core.i18n import resolve_ui_language, t
 from .bidi import ui_text
 from .icons import (
     icon_account,
     icon_apply,
+    icon_browser,
+    icon_cancel,
+    icon_copy,
+    icon_credits,
     icon_key,
+    icon_plug,
+    icon_refresh,
+    icon_save,
+    icon_sign_in,
+    icon_sign_out,
     icon_section_about,
     icon_section_ai,
     icon_section_language,
@@ -46,7 +57,7 @@ from .icons import (
 )
 from .locale_layout import mark_centered, mark_ltr, mark_rich_text_locale, wrap_rich_text
 from .state_banner import StateBanner
-from .widgets import ButtonRow, StepChrome, StepFooter, configure_data_table
+from .widgets import ButtonRow, StepChrome, StepFooter, configure_data_table, muted_text_color
 from ..core.persian import localize_ui_number
 
 
@@ -100,6 +111,38 @@ def _section_frame(parent: QWidget) -> QFrame:
     frame.setFrameShape(QFrame.StyledPanel)
     frame.setObjectName("geodoctorSectionFrame")
     return frame
+
+
+STATE_UNAVAILABLE = "unavailable"
+STATE_SIGNED_OUT = "signed_out"
+STATE_WAITING = "waiting"
+STATE_SIGNED_IN = "signed_in"
+
+_ACCOUNT_CARD_STYLE = (
+    "QFrame#geodoctorAccountCard { background: palette(base); "
+    "border: 1px solid rgba(120, 120, 120, 0.35); border-radius: 8px; }"
+)
+
+_PRIMARY_BUTTON_STYLE = (
+    "QPushButton { background: #147a6f; color: #ffffff; border: none; border-radius: 5px; "
+    "padding: 6px 12px; font-weight: 600; }"
+    "QPushButton:hover { background: #116a60; }"
+    "QPushButton:pressed { background: #0d5850; }"
+    "QPushButton:disabled { background: rgba(20, 122, 111, 0.35); color: rgba(255, 255, 255, 0.85); }"
+)
+
+
+def _account_card(parent: QWidget) -> QFrame:
+    frame = QFrame(parent)
+    frame.setObjectName("geodoctorAccountCard")
+    frame.setStyleSheet(_ACCOUNT_CARD_STYLE)
+    return frame
+
+
+def _style_primary(button: QPushButton) -> None:
+    button.setStyleSheet(_PRIMARY_BUTTON_STYLE)
+    button.setMinimumHeight(30)
+    button.setCursor(Qt.PointingHandCursor)
 
 
 # Soft, slim scrollbar that stays readable on light and dark QGIS themes.
@@ -160,6 +203,22 @@ def _prepare_scroll_body(body: QWidget, layout: QVBoxLayout) -> None:
     layout.setAlignment(Qt.AlignTop)
 
 
+def reveal_in_page(page: QWidget, widget: QWidget) -> None:
+    """Scroll the step so the next control is visible after a selection."""
+    scroll = getattr(page, "scroll", None)
+    if scroll is None or widget is None:
+        return
+
+    def _go() -> None:
+        try:
+            if widget.isVisible():
+                scroll.ensureWidgetVisible(widget, 20, 36)
+        except RuntimeError:
+            pass
+
+    QTimer.singleShot(0, _go)
+
+
 def _begin_step_shell(page: QWidget):
     """Sticky chrome + scrollable body + sticky banner/footer."""
     outer = QVBoxLayout(page)
@@ -175,6 +234,7 @@ def _begin_step_shell(page: QWidget):
     body_l.setSpacing(6)
     _prepare_scroll_body(body, body_l)
     scroll.setWidget(body)
+    page.scroll = scroll
     outer.addWidget(scroll, 1)
     banner = StateBanner(page)
     banner.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Maximum)
@@ -433,6 +493,7 @@ class CheckStep(QWidget):
         detail_l.addLayout(zoom_row)
         self.detail = QPlainTextEdit(self)
         self.detail.setReadOnly(True)
+        _ltr(self.detail)
         self.detail.setMinimumHeight(80)
         detail_l.addWidget(self.detail)
         split.addWidget(detail_wrap)
@@ -456,7 +517,7 @@ class CheckStep(QWidget):
         self.severity_filter.clear()
         self.severity_filter.addItem(tr("All severities"), "")
         for value in ("error", "warning", "info"):
-            self.severity_filter.addItem(value, value)
+            self.severity_filter.addItem(tr(value), value)
         if current is not None:
             idx = self.severity_filter.findData(current)
             if idx >= 0:
@@ -709,13 +770,21 @@ class SettingsPage(QWidget):
         _ltr(self.ai_model)
         self.model_label = QLabel()
         ai_form.addRow(self.model_label, self.ai_model)
+        self.key_label = QLabel()
+        self.ai_key_status = QLabel()
+        self.ai_key_status.setWordWrap(True)
+        ai_form.addRow(self.key_label, self.ai_key_status)
+        self._key_state = ""
+        self._key_localhost = False
+        self.save_ai_btn = QPushButton(self)
+        self.save_ai_btn.setIcon(icon_save())
         self.store_key_btn = QPushButton(self)
         self.store_key_btn.setIcon(icon_key())
         self.test_ai_btn = QPushButton(self)
-        self.save_ai_btn = QPushButton(self)
+        self.test_ai_btn.setIcon(icon_plug())
         self.ai_actions = ButtonRow(self, columns=1)
         self.ai_actions.set_buttons(
-            [self.store_key_btn, self.test_ai_btn, self.save_ai_btn], 1
+            [self.save_ai_btn, self.store_key_btn, self.test_ai_btn], 1
         )
         ai_form.addRow(self.ai_actions)
         self.ai_note = QLabel()
@@ -780,8 +849,28 @@ class SettingsPage(QWidget):
         outer.addWidget(scroll, 1)
         self.retranslate_ui(self._lang)
 
+    def set_key_state(self, state: str, *, localhost: bool = False) -> None:
+        """Show where the AI key lives without ever displaying the key itself."""
+        self._key_state = state or ""
+        self._key_localhost = bool(localhost)
+        tr = lambda s: _tr(s, self._lang)
+        if self._key_state == KEY_STATE_STORED:
+            text, color = tr("● Stored securely"), "#147a6f"
+        elif self._key_state == KEY_STATE_SESSION:
+            text, color = tr("● Temporary (until QGIS closes)"), "#b45309"
+        elif self._key_localhost:
+            text, color = tr("○ Not needed for a local server"), "#6b7280"
+        else:
+            text, color = tr("○ No key stored"), "#6b7280"
+        self.ai_key_status.setText(text)
+        self.ai_key_status.setStyleSheet(f"color: {color}; font-weight: 600;")
+        self.store_key_btn.setText(
+            _btn("Change API key…" if self._key_state else "Store API key securely…", self._lang)
+        )
+
     def sync_developer_visibility(self, settings) -> None:
         enabled = is_developer_mode(settings)
+        self.dev_toggle_group.setVisible(developer_ui_allowed(settings))
         self.dev_mode_cb.blockSignals(True)
         self.dev_mode_cb.setChecked(enabled)
         self.dev_mode_cb.blockSignals(False)
@@ -799,22 +888,18 @@ class SettingsPage(QWidget):
         self.model_label.setText(tr("Model"))
         self.ai_model.setPlaceholderText(tr("Model name (required for remote APIs)"))
         self.ai_base_url.setPlaceholderText("https://…  |  http://localhost:11434/v1")
-        self.store_key_btn.setText(btn("Store API key securely…"))
+        self.key_label.setText(tr("API key"))
         self.store_key_btn.setToolTip(
-            tr(
-                "Tip: Permanent save → QGIS menu Settings → Options → Authentication "
-                "(unlock if asked) → then store the key here again."
-            )
+            tr("Opens a secure window. The key is encrypted by QGIS Authentication.")
         )
         self.test_ai_btn.setText(btn("Test connection"))
-        self.test_ai_btn.setToolTip(tr("Tip: save URL/model, store key if needed, then test."))
+        self.test_ai_btn.setToolTip(tr("Checks URL, model and key without sending your data."))
         self.save_ai_btn.setText(btn("Save AI settings"))
+        self.save_ai_btn.setToolTip(tr("Saves URL and model only."))
         self.ai_note.setText(
-            tr(
-                "Keys stay in QGIS Authentication (not plain settings/logs). "
-                "Localhost often needs no key. Test connection before extract; send only after consent."
-            )
+            tr("Order: save URL and model → store key (not needed for localhost) → test connection.")
         )
+        self.set_key_state(self._key_state, localhost=self._key_localhost)
         self.privacy_heading.setText(tr("Privacy and consent"))
         self.privacy_note.setText(
             tr(
@@ -860,90 +945,176 @@ class AccountPage(QWidget):
         root.setSpacing(10)
         _prepare_scroll_body(body, root)
 
+        self._state = STATE_SIGNED_OUT
+        self._code_total = 0
+
         self.heading = _section_heading(body, icon=icon_account())
         root.addWidget(self.heading)
 
-        intro_frame = _section_frame(body)
-        intro_l = QVBoxLayout(intro_frame)
-        intro_l.setContentsMargins(10, 10, 10, 10)
-        intro_l.setSpacing(6)
-        self.intro = QLabel()
-        self.intro.setWordWrap(True)
-        intro_l.addWidget(self.intro)
-        self.steps_hint = QLabel()
-        self.steps_hint.setWordWrap(True)
-        self.steps_hint.setObjectName("geodoctorMuted")
-        intro_l.addWidget(self.steps_hint)
-        self.privacy_hint = QLabel()
-        self.privacy_hint.setWordWrap(True)
-        intro_l.addWidget(self.privacy_hint)
-        root.addWidget(intro_frame)
-
-        self.status_label = QLabel()
+        # Profile card: avatar, state title + pill, subtitle (status_label), primary action.
+        self.profile_card = _account_card(body)
+        profile_l = QVBoxLayout(self.profile_card)
+        profile_l.setContentsMargins(12, 12, 12, 12)
+        profile_l.setSpacing(10)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.avatar = QLabel(self.profile_card)
+        self.avatar.setFixedSize(40, 40)
+        self.avatar.setAlignment(Qt.AlignCenter)
+        self.avatar.setPixmap(icon_account(28).pixmap(28, 28))
+        self.avatar.setStyleSheet(
+            "background: rgba(20, 122, 111, 0.12); border-radius: 20px; border: none;"
+        )
+        top.addWidget(self.avatar, 0, Qt.AlignTop)
+        text_col = QVBoxLayout()
+        text_col.setSpacing(3)
+        title_row = QHBoxLayout()
+        title_row.setSpacing(6)
+        self.title_label = QLabel(self.profile_card)
+        self.title_label.setWordWrap(True)
+        self.title_label.setStyleSheet("font-size: 11pt; font-weight: 600; border: none;")
+        self.state_pill = QLabel(self.profile_card)
+        title_row.addWidget(self.title_label, 1)
+        title_row.addWidget(self.state_pill, 0, Qt.AlignTop)
+        text_col.addLayout(title_row)
+        self.status_label = QLabel(self.profile_card)
+        self.status_label.setTextFormat(Qt.PlainText)
         self.status_label.setWordWrap(True)
-        self.status_label.setStyleSheet("font-weight: 600;")
-        root.addWidget(self.status_label)
+        self.status_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.status_label.setStyleSheet(f"color: {muted_text_color()}; border: none;")
+        text_col.addWidget(self.status_label)
+        top.addLayout(text_col, 1)
+        profile_l.addLayout(top)
+        self.login_btn = QPushButton(self.profile_card)
+        self.login_btn.setIcon(icon_sign_in())
+        _style_primary(self.login_btn)
+        profile_l.addWidget(self.login_btn)
+        root.addWidget(self.profile_card)
 
-        self.balance_label = QLabel()
-        self.balance_label.setWordWrap(True)
-        root.addWidget(self.balance_label)
+        # Credits card (signed in only).
+        self.credits_card = _account_card(body)
+        credits_l = QVBoxLayout(self.credits_card)
+        credits_l.setContentsMargins(12, 12, 12, 12)
+        credits_l.setSpacing(6)
+        credits_top = QHBoxLayout()
+        credits_top.setSpacing(8)
+        coin = QLabel(self.credits_card)
+        coin.setPixmap(icon_credits(18).pixmap(18, 18))
+        coin.setStyleSheet("border: none;")
+        self.credits_caption = QLabel(self.credits_card)
+        self.credits_caption.setStyleSheet(f"color: {muted_text_color()}; border: none;")
+        credits_top.addWidget(coin, 0)
+        credits_top.addWidget(self.credits_caption, 1)
+        credits_l.addLayout(credits_top)
+        self.balance_label = QLabel("—", self.credits_card)
+        self.balance_label.setTextFormat(Qt.PlainText)
+        self.balance_label.setStyleSheet("font-size: 20pt; font-weight: 700; border: none;")
+        credits_l.addWidget(self.balance_label)
+        self.credits_hint = QLabel(self.credits_card)
+        self.credits_hint.setWordWrap(True)
+        self.credits_hint.setStyleSheet(f"color: {muted_text_color()}; font-size: 8.5pt; border: none;")
+        credits_l.addWidget(self.credits_hint)
+        self.buy_btn = QPushButton(self.credits_card)
+        self.buy_btn.setIcon(icon_credits())
+        _style_primary(self.buy_btn)
+        credits_l.addWidget(self.buy_btn)
+        root.addWidget(self.credits_card)
 
-        # Waiting panel (device code) — structured, not a raw dump
-        self.code_panel = _section_frame(body)
-        self.code_panel.setVisible(False)
+        # Device-code panel (waiting for browser approval).
+        self.code_panel = _account_card(body)
         code_l = QVBoxLayout(self.code_panel)
-        code_l.setContentsMargins(10, 10, 10, 10)
+        code_l.setContentsMargins(12, 12, 12, 12)
         code_l.setSpacing(8)
-        self.code_caption = QLabel()
-        self.code_caption.setWordWrap(True)
+        self.code_caption = QLabel(self.code_panel)
+        self.code_caption.setStyleSheet(f"color: {muted_text_color()}; border: none;")
         code_l.addWidget(self.code_caption)
-        self.code_value = QLabel("")
+        self.code_value = QLabel("", self.code_panel)
+        self.code_value.setTextFormat(Qt.PlainText)
         self.code_value.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.code_value.setAlignment(Qt.AlignCenter)
         self.code_value.setStyleSheet(
-            "font-size: 18pt; font-weight: 700; letter-spacing: 0.12em; padding: 8px;"
+            "font-family: Consolas, 'DejaVu Sans Mono', monospace; font-size: 20pt; "
+            "font-weight: 700; letter-spacing: 3px; padding: 10px; border-radius: 6px; "
+            "background: rgba(20, 122, 111, 0.10); border: 1px dashed rgba(20, 122, 111, 0.55);"
         )
         _ltr(self.code_value)
+        mark_centered(self.code_value)
         code_l.addWidget(self.code_value)
-        self.verify_url_label = QLabel("")
+        self.countdown_bar = QProgressBar(self.code_panel)
+        self.countdown_bar.setTextVisible(False)
+        self.countdown_bar.setFixedHeight(4)
+        self.countdown_bar.setRange(0, 100)
+        self.countdown_bar.setStyleSheet(
+            "QProgressBar { background: rgba(120, 120, 120, 0.25); border: none; border-radius: 2px; }"
+            "QProgressBar::chunk { background: #147a6f; border-radius: 2px; }"
+        )
+        code_l.addWidget(self.countdown_bar)
+        self.countdown_label = QLabel("", self.code_panel)
+        self.countdown_label.setStyleSheet(f"color: {muted_text_color()}; font-size: 8.5pt; border: none;")
+        code_l.addWidget(self.countdown_label)
+        self.steps_label = QLabel(self.code_panel)
+        self.steps_label.setWordWrap(True)
+        self.steps_label.setStyleSheet("border: none;")
+        code_l.addWidget(self.steps_label)
+        self.verify_url_label = QLabel("", self.code_panel)
+        self.verify_url_label.setTextFormat(Qt.PlainText)
         self.verify_url_label.setWordWrap(True)
         self.verify_url_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        _ltr(self.verify_url_label)
+        self.verify_url_label.setStyleSheet(f"color: {muted_text_color()}; font-size: 8.5pt; border: none;")
         code_l.addWidget(self.verify_url_label)
-        self.countdown_label = QLabel("")
-        self.countdown_label.setWordWrap(True)
-        code_l.addWidget(self.countdown_label)
-        self.wait_hint = QLabel()
+        self.open_browser_btn = QPushButton(self.code_panel)
+        self.open_browser_btn.setIcon(icon_browser())
+        _style_primary(self.open_browser_btn)
+        self.copy_code_btn = QPushButton(self.code_panel)
+        self.copy_code_btn.setIcon(icon_copy())
+        self.cancel_login_btn = QPushButton(self.code_panel)
+        self.cancel_login_btn.setIcon(icon_cancel())
+        self.cancel_login_btn.setFlat(True)
+        self.cancel_login_btn.setCursor(Qt.PointingHandCursor)
+        self.wait_actions = ButtonRow(self.code_panel, columns=2)
+        self.wait_actions.set_buttons([self.open_browser_btn, self.copy_code_btn], 2)
+        self.copy_code_btn.setMinimumHeight(30)
+        code_l.addWidget(self.wait_actions)
+        code_l.addWidget(self.cancel_login_btn)
+        self.wait_hint = QLabel(self.code_panel)
         self.wait_hint.setWordWrap(True)
+        self.wait_hint.setStyleSheet(f"color: {muted_text_color()}; font-size: 8.5pt; border: none;")
         code_l.addWidget(self.wait_hint)
         root.addWidget(self.code_panel)
 
         # Backward-compatible alias used by older controller paths
         self.user_code_label = self.code_value
 
-        wait_row = QHBoxLayout()
-        self.copy_code_btn = QPushButton(self)
-        self.open_browser_btn = QPushButton(self)
-        self.cancel_login_btn = QPushButton(self)
-        wait_row.addWidget(self.copy_code_btn)
-        wait_row.addWidget(self.open_browser_btn)
-        wait_row.addWidget(self.cancel_login_btn)
-        root.addLayout(wait_row)
-
-        row = QHBoxLayout()
-        self.login_btn = QPushButton(self)
+        # Secondary actions when signed in.
         self.refresh_btn = QPushButton(self)
-        self.buy_btn = QPushButton(self)
+        self.refresh_btn.setIcon(icon_refresh())
         self.logout_btn = QPushButton(self)
-        row.addWidget(self.login_btn)
-        row.addWidget(self.refresh_btn)
-        row.addWidget(self.buy_btn)
-        row.addWidget(self.logout_btn)
-        root.addLayout(row)
+        self.logout_btn.setIcon(icon_sign_out())
+        self.account_actions = ButtonRow(body, columns=2)
+        self.account_actions.set_buttons([self.refresh_btn, self.logout_btn], 2)
+        root.addWidget(self.account_actions)
+
+        # How it works / privacy (signed out only).
+        self.intro_frame = _section_frame(body)
+        intro_l = QVBoxLayout(self.intro_frame)
+        intro_l.setContentsMargins(10, 10, 10, 10)
+        intro_l.setSpacing(6)
+        self.intro = QLabel()
+        self.intro.setWordWrap(True)
+        self.intro.setStyleSheet("font-weight: 600;")
+        intro_l.addWidget(self.intro)
+        self.steps_hint = QLabel()
+        self.steps_hint.setWordWrap(True)
+        intro_l.addWidget(self.steps_hint)
+        self.privacy_hint = QLabel()
+        self.privacy_hint.setWordWrap(True)
+        self.privacy_hint.setStyleSheet(f"color: {muted_text_color()}; font-size: 8.5pt;")
+        intro_l.addWidget(self.privacy_hint)
+        root.addWidget(self.intro_frame)
+
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
-        self.set_signed_out()
         self.retranslate_ui(self._lang)
+        self.set_signed_out()
 
     def set_device_session(
         self,
@@ -957,8 +1128,9 @@ class AccountPage(QWidget):
         tr = lambda s: _tr(s, lang)
         self.code_value.setText(user_code)
         self.verify_url_label.setText(
-            tr("Open in browser: {url}").format(url=verification_url)
+            tr("Approval page: {url}").format(url=verification_url)
         )
+        self._code_total = max(1, int(remaining_seconds))
         self.set_countdown(remaining_seconds, language=lang)
 
     def set_countdown(self, remaining_seconds: int, language: Optional[str] = None) -> None:
@@ -968,83 +1140,127 @@ class AccountPage(QWidget):
         mins, rem = divmod(sec, 60)
         clock = f"{mins}:{rem:02d}"
         self.countdown_label.setText(
-            tr("Code valid for {clock} ({sec}s)").format(
-                clock=localize_ui_number(clock, lang),
-                sec=localize_ui_number(sec, lang),
-            )
+            tr("Code expires in {clock}").format(clock=localize_ui_number(clock, lang))
         )
+        total = self._code_total or max(1, sec)
+        self.countdown_bar.setValue(int(round(100 * min(sec, total) / total)))
+
+    def set_balance(self, value) -> None:
+        try:
+            amount = int(value)
+        except (TypeError, ValueError):
+            self.balance_label.setText("—")
+            return
+        text = f"{amount:,}"
+        if self._lang == "fa":
+            text = text.replace(",", "\u066c")
+        self.balance_label.setText(localize_ui_number(text, self._lang))
+
+    def _apply_state(self) -> None:
+        state = self._state
+        tr = lambda s: _tr(s, self._lang)
+        title, pill, fg, bg = {
+            STATE_UNAVAILABLE: (
+                "Cloud account is not available yet", "Unavailable", "#6b7280", "rgba(107,114,128,0.14)"
+            ),
+            STATE_SIGNED_OUT: ("Not signed in", "Offline", "#6b7280", "rgba(107,114,128,0.14)"),
+            STATE_WAITING: ("Waiting for browser approval", "Waiting", "#b45309", "rgba(180,83,9,0.14)"),
+            STATE_SIGNED_IN: ("Signed in", "Connected", "#147a6f", "rgba(20,122,111,0.14)"),
+        }[state]
+        self.title_label.setText(tr(title))
+        self.state_pill.setText("● " + tr(pill))
+        self.state_pill.setStyleSheet(
+            f"color: {fg}; background: {bg}; border: none; border-radius: 9px; "
+            "padding: 2px 8px; font-size: 8.5pt; font-weight: 600;"
+        )
+        signed_in = state == STATE_SIGNED_IN
+        waiting = state == STATE_WAITING
+        self.login_btn.setVisible(state in (STATE_SIGNED_OUT, STATE_UNAVAILABLE))
+        self.login_btn.setEnabled(state == STATE_SIGNED_OUT)
+        self.login_btn.setToolTip(
+            tr("Enable local / developer cloud API in Settings, or wait for the public service.")
+            if state == STATE_UNAVAILABLE
+            else ""
+        )
+        self.credits_card.setVisible(signed_in)
+        self.account_actions.setVisible(signed_in)
+        self.refresh_btn.setVisible(signed_in)
+        self.logout_btn.setVisible(signed_in)
+        self.buy_btn.setVisible(signed_in)
+        self.code_panel.setVisible(waiting)
+        self.copy_code_btn.setVisible(waiting)
+        self.open_browser_btn.setVisible(waiting)
+        self.cancel_login_btn.setVisible(waiting)
+        self.intro_frame.setVisible(state in (STATE_SIGNED_OUT, STATE_UNAVAILABLE))
+
+    def set_unavailable(self) -> None:
+        self._state = STATE_UNAVAILABLE
+        self._clear_code()
+        self._apply_state()
 
     def set_signed_out(self) -> None:
-        self.copy_code_btn.setVisible(False)
-        self.open_browser_btn.setVisible(False)
-        self.cancel_login_btn.setVisible(False)
-        self.refresh_btn.setVisible(False)
-        self.buy_btn.setVisible(False)
-        self.logout_btn.setVisible(False)
-        self.login_btn.setVisible(True)
-        self.code_panel.setVisible(False)
+        self._state = STATE_SIGNED_OUT
+        self._clear_code()
+        self._apply_state()
+
+    def set_waiting(self) -> None:
+        self._state = STATE_WAITING
+        self._apply_state()
+
+    def set_signed_in(self) -> None:
+        self._state = STATE_SIGNED_IN
+        self._clear_code()
+        self._apply_state()
+
+    def _clear_code(self) -> None:
         self.code_value.setText("")
         self.verify_url_label.setText("")
         self.countdown_label.setText("")
-        self.balance_label.setVisible(True)
-
-    def set_waiting(self) -> None:
-        self.login_btn.setVisible(False)
-        self.copy_code_btn.setVisible(True)
-        self.open_browser_btn.setVisible(True)
-        self.cancel_login_btn.setVisible(True)
-        self.refresh_btn.setVisible(False)
-        self.buy_btn.setVisible(False)
-        self.logout_btn.setVisible(False)
-        self.code_panel.setVisible(True)
-        self.balance_label.setVisible(False)
-
-    def set_signed_in(self) -> None:
-        self.login_btn.setVisible(False)
-        self.copy_code_btn.setVisible(False)
-        self.open_browser_btn.setVisible(False)
-        self.cancel_login_btn.setVisible(False)
-        self.refresh_btn.setVisible(True)
-        self.buy_btn.setVisible(True)
-        self.logout_btn.setVisible(True)
-        self.code_panel.setVisible(False)
-        self.balance_label.setVisible(True)
+        self.countdown_bar.setValue(0)
+        self._code_total = 0
 
     def retranslate_ui(self, language: Optional[str] = None) -> None:
         self._lang = language or resolve_ui_language()
         tr = lambda s: _tr(s, self._lang)
         btn = lambda s: _btn(s, self._lang)
         self.heading.setText(tr("Account"))
-        self.intro.setText(
-            tr(
-                "Cloud sign-in uses a one-time browser code. "
-                "The plugin never asks for your password."
-            )
-        )
+        self.intro.setText(tr("How sign-in works"))
         self.steps_hint.setText(
             tr(
-                "1) Start sign-in here  ·  2) Confirm the code on the website  ·  "
-                "3) This panel updates automatically"
+                "1. Press Sign in — a one-time code appears here.\n"
+                "2. Approve the code on the website.\n"
+                "3. This panel signs in by itself."
             )
         )
         self.privacy_hint.setText(
-            tr("Your password stays in the browser. Tokens are stored in QGIS Authentication.")
+            tr(
+                "Your password is entered only on the website, never in QGIS. "
+                "The access token is kept in QGIS Authentication. Offline features need no account."
+            )
         )
-        self.status_label.setText(
-            tr("Not signed in. Free offline features work without an account.")
+        if self._state in (STATE_SIGNED_OUT, STATE_UNAVAILABLE):
+            self.status_label.setText(
+                tr("Not signed in. Free offline features work without an account.")
+            )
+        self.credits_caption.setText(tr("Credit balance"))
+        self.credits_hint.setText(tr("Used only for paid cloud features. Offline checks stay free."))
+        self.code_caption.setText(tr("Your one-time code"))
+        self.steps_label.setText(
+            tr(
+                "1. Open the approval page and sign in.\n"
+                "2. Check that the code matches, then approve.\n"
+                "3. Come back — this panel updates automatically."
+            )
         )
-        self.balance_label.setText(tr("Account credits: —"))
-        self.code_caption.setText(tr("One-time sign-in code"))
-        self.wait_hint.setText(
-            tr("Keep this panel open. After browser approval, access appears here.")
-        )
-        self.login_btn.setText(btn("Sign in"))
-        self.refresh_btn.setText(btn("Refresh balance"))
+        self.wait_hint.setText(tr("Keep QGIS open. Never share this code with anyone."))
+        self.login_btn.setText(btn("Sign in with browser"))
+        self.refresh_btn.setText(btn("Refresh"))
         self.buy_btn.setText(btn("Buy credits"))
         self.logout_btn.setText(btn("Sign out"))
         self.copy_code_btn.setText(btn("Copy code"))
-        self.open_browser_btn.setText(btn("Open browser"))
+        self.open_browser_btn.setText(btn("Open approval page"))
         self.cancel_login_btn.setText(btn("Cancel"))
+        self._apply_state()
 
 
 class HelpPage(QWidget):

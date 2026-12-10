@@ -4,13 +4,13 @@ Full specification: `web/docs/MASTER_PROMPT.md`. Read it before planning.
 Reply in Persian. Code, comments and commit messages in English.
 
 ## Layout
-This workspace holds two independent Git repositories. The workspace root is not a repository.
+This workspace holds two independent Git repositories. The workspace root **is** the public plugin repository (GPL-2.0-or-later). `web/` is a nested private repository and is gitignored here.
 
-- `plugin/` : PUBLIC repository, GPL-2.0-or-later
-  - `plugin/geodoctor/` : the only folder packaged into the QGIS zip (include LICENSE and metadata.txt)
-  - `plugin/tests/`
-  - `plugin/docs/openapi.yaml` : single source of truth for the API contract
-- `web/` : PRIVATE repository
+- Public repo (this folder): https://github.com/Mojtaba-App/geodoctor-ai
+  - `geodoctor/` : the installable package (include LICENSE and metadata.txt when zipping)
+  - `tests/`
+  - `docs/openapi.yaml` : single source of truth for the API contract
+- `web/` : PRIVATE repository https://github.com/Mojtaba-App/geodoctor-ai-web
   - `web/public/` : the only web document root
   - `web/app/`, `web/database/migrations/`, `web/cron/`, `web/tests/`
   - `web/docs/` : specification, threat model, deployment notes
@@ -32,4 +32,23 @@ This workspace holds two independent Git repositories. The workspace root is not
 - Before each commit, check the diff for secrets.
 
 ## Commands
-To be filled in after phase 3 (lint, tests, package, local server). Do not guess them.
+
+Plugin tests that do not import QGIS, from this folder:
+
+```bash
+python -m unittest tests.test_i18n_catalog tests.test_persian_and_report tests.test_ui_strings_translated tests.test_bidi tests.test_key_policy tests.test_api_client_redirect tests.test_api_config_local
+```
+
+Web tests, from `web/`:
+
+```bash
+php tests/run_all.php
+```
+
+Local site, from `web/public/` (loopback only):
+
+```bash
+php -S 127.0.0.1:8765 router.php
+```
+
+No lint or zip-packaging command is defined in the repo. QGIS-importing tests need the QGIS Python.

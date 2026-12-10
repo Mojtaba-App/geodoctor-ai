@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import unittest
 
+from geodoctor.ai.prompt import ALLOWED_RULE_TYPES
 from geodoctor.core.i18n import normalize_language, t
 from geodoctor.i18n.catalog_fa import FA
 
@@ -41,6 +42,22 @@ class I18nTests(unittest.TestCase):
             "fa",
         )
         self.assertIn("رضایت", fa_privacy)
+
+    def test_rule_codes_have_persian_labels(self):
+        codes = list(ALLOWED_RULE_TYPES) + [
+            "error",
+            "warning",
+            "info",
+            "manual",
+            "preset",
+            "ai_proposed",
+            "confirmed",
+            "needs_review",
+        ]
+        for code in codes:
+            self.assertIn(code, FA)
+            self.assertNotEqual(t(code, "fa"), code)
+            self.assertEqual(t(code, "en"), code)
 
 
 if __name__ == "__main__":

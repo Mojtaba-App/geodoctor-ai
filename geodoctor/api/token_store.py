@@ -60,8 +60,8 @@ def load_access_token(
         return ""
     stored_origin = str(settings.value(KEY_API_TOKEN_ORIGIN, "") or "")
     want = api_origin(required_origin) if required_origin else ""
-    if want and stored_origin and stored_origin != want:
-        # Token was issued for a different API host — do not reuse.
+    if want and stored_origin != want:
+        # Token issued for another host (or without a recorded origin) — never reuse.
         return ""
     am = QgsApplication.authManager()
     cfg = QgsAuthMethodConfig()

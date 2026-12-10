@@ -41,6 +41,18 @@ _STEP_TIPS = (
 )
 
 
+def muted_text_color() -> str:
+    """Secondary text colour from the active palette (readable on light and dark themes)."""
+    from qgis.PyQt.QtGui import QPalette
+    from qgis.PyQt.QtWidgets import QApplication
+
+    app = QApplication.instance()
+    if app is None:
+        return "rgba(80, 90, 100, 0.85)"
+    c = app.palette().color(QPalette.WindowText)
+    return f"rgba({c.red()}, {c.green()}, {c.blue()}, 0.68)"
+
+
 class _DottedStepConnector(QWidget):
     """Delicate dotted line between step badges (aligned to badge mid-height)."""
 

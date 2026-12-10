@@ -7,6 +7,14 @@
 - Persian catalog + `retranslate_ui()` (no restart required)
 - Docs: ops checklist for DB/API connection testing
 
+Follow-up, still version 0.7.1:
+
+- Account cards, non-blocking device-code poll, and a password-style API key dialog (the key is never echoed back)
+- Plugin rejects HTTP redirects and reuses a token only when its stored origin matches the API base URL
+- Persian UI keeps logical order (no blanket right-to-left mark). Rule type, severity, and origin show Persian labels; saved rule codes stay English
+- HTML report is RTL in Persian, with Latin codes isolated. CSV stays English
+- Workflow steps scroll the next control into view after a selection
+
 ## 0.7.0 — Phase 7–9 cloud hooks
 
 - Account: device-code sign-in, balance refresh, logout

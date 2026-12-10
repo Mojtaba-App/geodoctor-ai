@@ -395,6 +395,12 @@ FA: dict[str, str] = {
     "Device verification URL is missing or unsafe.": (
         "آدرس تأیید دستگاه وجود ندارد یا ناامن است."
     ),
+    "The account server sent a redirect; request blocked for safety.": (
+        "سرور حساب درخواست را به آدرس دیگری هدایت کرد؛ برای امنیت، درخواست مسدود شد."
+    ),
+    "Signed in to a different server. Sign out and sign in again.": (
+        "ورود قبلی برای سرور دیگری بوده است. خارج شوید و دوباره وارد شوید."
+    ),
     "Device code expired": "کد دستگاه منقضی شد",
     "Empty token": "توکن خالی",
     "About": "درباره",
@@ -700,4 +706,135 @@ FA: dict[str, str] = {
         "قابلیت‌های آفلاین بدون حساب کار می‌کنند.</p>"
         "<p>داده نمونه: پوشه <code>sample_data</code>. پشتیبانی: صفحه اصلی پروژه.</p>"
     ),
+    # --- AI key dialog / Settings key status ---
+    "Store AI API key": "ذخیرهٔ کلید API هوش مصنوعی",
+    "Encrypted by QGIS Authentication on this computer. Never saved in projects, settings or logs.": (
+        "با سامانهٔ احراز هویت QGIS روی همین رایانه رمزنگاری می‌شود و هرگز در پروژه، تنظیمات یا لاگ ذخیره نمی‌شود."
+    ),
+    "A key is already stored securely. Saving replaces it.": (
+        "یک کلید به‌صورت امن ذخیره شده است. ذخیرهٔ کلید جدید جایگزین آن می‌شود."
+    ),
+    "A temporary key is active until QGIS closes.": "یک کلید موقت تا بستن QGIS فعال است.",
+    "No key stored yet.": "هنوز کلیدی ذخیره نشده است.",
+    "not set": "تنظیم نشده",
+    "Provider: {host}": "سرویس‌دهنده: {host}",
+    "Local servers usually need no key.": "سرورهای محلی معمولاً کلید لازم ندارند.",
+    "API key": "کلید API",
+    "Show key": "نمایش کلید",
+    "If QGIS asks for a master password, it protects all saved credentials on this computer. GeoDoctor never sees it.": (
+        "اگر QGIS رمز اصلی (master password) خواست، این رمز از همهٔ اطلاعات ورود ذخیره‌شده روی این رایانه محافظت می‌کند. "
+        "GeoDoctor هرگز آن را نمی‌بیند."
+    ),
+    "Save securely": "ذخیرهٔ امن",
+    "Remove key": "حذف کلید",
+    "The key must not contain spaces or line breaks.": "کلید نباید فاصله یا خط جدید داشته باشد.",
+    "The key contains invisible characters. Copy it again from your provider.": (
+        "کلید نویسهٔ نامرئی دارد. آن را دوباره از سرویس‌دهنده کپی کنید."
+    ),
+    "This looks too short for an API key.": "این مقدار برای کلید API خیلی کوتاه است.",
+    "This is too long for an API key.": "این مقدار برای کلید API خیلی بلند است.",
+    "Invalid key.": "کلید نامعتبر است.",
+    "Could not save the key. Open QGIS Settings → Options → Authentication, unlock it, then try again.": (
+        "ذخیرهٔ کلید ممکن نشد. در QGIS به تنظیمات ← گزینه‌ها ← احراز هویت بروید، قفل را باز کنید و دوباره تلاش کنید."
+    ),
+    "API key saved securely. Next: Test connection.": "کلید API به‌صورت امن ذخیره شد. قدم بعد: تست اتصال.",
+    "Key saved for this QGIS session only. To keep it, unlock Settings → Options → Authentication and save again.": (
+        "کلید فقط برای همین اجرای QGIS نگه داشته شد. برای ذخیرهٔ دائمی، تنظیمات ← گزینه‌ها ← احراز هویت را باز کنید و دوباره ذخیره کنید."
+    ),
+    "Remove the stored AI API key from this computer?": "کلید API ذخیره‌شده از این رایانه حذف شود؟",
+    "API key removed.": "کلید API حذف شد.",
+    "Key forgotten by GeoDoctor; remove the entry in QGIS Authentication if it remains.": (
+        "GeoDoctor کلید را فراموش کرد؛ اگر مدخل آن در احراز هویت QGIS باقی مانده، آن را حذف کنید."
+    ),
+    "AI settings saved. The key stays in QGIS Authentication.": (
+        "تنظیمات هوش مصنوعی ذخیره شد. کلید در احراز هویت QGIS می‌ماند."
+    ),
+    "● Stored securely": "● به‌صورت امن ذخیره شده",
+    "● Temporary (until QGIS closes)": "● موقت (تا بستن QGIS)",
+    "○ Not needed for a local server": "○ برای سرور محلی لازم نیست",
+    "○ No key stored": "○ کلیدی ذخیره نشده",
+    "Change API key…": "تغییر کلید API…",
+    "Opens a secure window. The key is encrypted by QGIS Authentication.": (
+        "یک پنجرهٔ امن باز می‌شود. کلید با احراز هویت QGIS رمزنگاری می‌شود."
+    ),
+    "Checks URL, model and key without sending your data.": "آدرس، مدل و کلید را بدون ارسال داده‌های شما بررسی می‌کند.",
+    "Saves URL and model only.": "فقط آدرس و مدل را ذخیره می‌کند.",
+    "Order: save URL and model → store key (not needed for localhost) → test connection.": (
+        "ترتیب: ذخیرهٔ آدرس و مدل ← ذخیرهٔ کلید (برای localhost لازم نیست) ← تست اتصال."
+    ),
+    # --- Account panel ---
+    "Cloud account is not available yet": "حساب ابری هنوز در دسترس نیست",
+    "Unavailable": "در دسترس نیست",
+    "Not signed in": "وارد نشده‌اید",
+    "Offline": "آفلاین",
+    "Waiting for browser approval": "در انتظار تأیید در مرورگر",
+    "Waiting": "در انتظار",
+    "Signed in": "وارد شده‌اید",
+    "Connected": "متصل",
+    "How sign-in works": "ورود چطور انجام می‌شود",
+    "1. Press Sign in — a one-time code appears here.\n2. Approve the code on the website.\n3. This panel signs in by itself.": (
+        "۱. «ورود با مرورگر» را بزنید — یک کد یک‌بارمصرف همین‌جا نمایش داده می‌شود.\n"
+        "۲. کد را در وب‌سایت تأیید کنید.\n"
+        "۳. این پنل خودش وارد حساب می‌شود."
+    ),
+    "Your password is entered only on the website, never in QGIS. The access token is kept in QGIS Authentication. Offline features need no account.": (
+        "رمز عبور فقط در وب‌سایت وارد می‌شود، نه در QGIS. توکن دسترسی در احراز هویت QGIS نگه داشته می‌شود. "
+        "قابلیت‌های آفلاین به حساب نیاز ندارند."
+    ),
+    "Credit balance": "موجودی اعتبار",
+    "Used only for paid cloud features. Offline checks stay free.": (
+        "فقط برای قابلیت‌های ابری پولی مصرف می‌شود. بررسی‌های آفلاین رایگان می‌مانند."
+    ),
+    "Your one-time code": "کد یک‌بارمصرف شما",
+    "1. Open the approval page and sign in.\n2. Check that the code matches, then approve.\n3. Come back — this panel updates automatically.": (
+        "۱. صفحهٔ تأیید را باز کنید و وارد حساب شوید.\n"
+        "۲. یکسان بودن کد را بررسی و سپس تأیید کنید.\n"
+        "۳. برگردید — این پنل خودکار به‌روز می‌شود."
+    ),
+    "Keep QGIS open. Never share this code with anyone.": "QGIS را باز نگه دارید. این کد را هرگز به کسی ندهید.",
+    "Sign in with browser": "ورود با مرورگر",
+    "Refresh": "به‌روزرسانی",
+    "Open approval page": "باز کردن صفحهٔ تأیید",
+    "Approval page: {url}": "صفحهٔ تأیید: {url}",
+    "Code expires in {clock}": "اعتبار کد: {clock}",
+    "Approve this code in your browser. This panel updates by itself.": (
+        "این کد را در مرورگر تأیید کنید. این پنل خودش به‌روز می‌شود."
+    ),
+    "Copied ✓": "کپی شد ✓",
+    "Loading account…": "در حال دریافت اطلاعات حساب…",
+    "Account connected": "حساب متصل است",
+    "Offline features work now. Cloud sign-in appears when the service is online.": (
+        "قابلیت‌های آفلاین همین حالا کار می‌کنند. ورود ابری پس از راه‌اندازی سرویس فعال می‌شود."
+    ),
+    "Your session ended. Sign in again.": "نشست شما پایان یافته است. دوباره وارد شوید.",
+    "Signed out.": "از حساب خارج شدید.",
+    "GeoDoctor AI Compliance Report": "گزارش انطباق GeoDoctor AI",
+    "Generated (UTC)": "زمان (UTC)",
+    "Rule set": "مجموعه قواعد",
+    "Score": "امتیاز",
+    "Datasets": "مجموعه‌داده‌ها",
+    "Affected features": "عوارض متأثر",
+    "pass": "قبول",
+    "fail": "رد",
+    "not_checked": "بررسی‌نشده",
+    # Rule codes shown in the rules table and editor (stored values stay English).
+    "invalid_geometry": "هندسه نامعتبر",
+    "null_or_empty_geometry": "هندسه خالی",
+    "duplicate_geometry": "هندسه تکراری",
+    "polygon_overlaps": "همپوشانی چندضلعی",
+    "polygon_gaps": "شکاف چندضلعی",
+    "crs_expected": "سامانه مختصات مورد انتظار",
+    "required_field_empty": "فیلد الزامی خالی",
+    "allowed_values_or_range": "مقادیر یا بازه مجاز",
+    "field_uniqueness": "یکتایی فیلد",
+    "min_area_or_length": "حداقل مساحت یا طول",
+    "error": "خطا",
+    "warning": "هشدار",
+    "info": "اطلاع",
+    "manual": "دستی",
+    "preset": "قالب",
+    "ai_proposed": "پیشنهاد هوش مصنوعی",
+    "confirmed": "تأییدشده",
+    "needs_review": "نیاز به بازبینی",
+    "Parcel identifier should be unique": "شناسه قطعه باید یکتا باشد",
 }

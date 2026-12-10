@@ -105,6 +105,17 @@ class CloudApiUrlPolicyTests(unittest.TestCase):
             "http://127.0.0.1:8765/device",
         )
 
+    def test_developer_ui_hidden_in_release(self):
+        from geodoctor.core.api_config import developer_ui_allowed
+        from geodoctor.core.settings_keys import KEY_DEV_MODE
+
+        off = _FakeSettings({KEY_DEV_MODE: False})
+        self.assertFalse(developer_ui_allowed(off, environ={}))
+        self.assertFalse(developer_ui_allowed(off, environ={"GEODOCTOR_DEV": "0"}))
+        self.assertTrue(developer_ui_allowed(off, environ={"GEODOCTOR_DEV": "1"}))
+        on = _FakeSettings({KEY_DEV_MODE: True})
+        self.assertTrue(developer_ui_allowed(on, environ={}))
+
 
 if __name__ == "__main__":
     unittest.main()
