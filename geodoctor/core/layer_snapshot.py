@@ -15,6 +15,10 @@ from qgis.core import (
 from .models import FeatureRecord, FieldInfo, LayerSnapshot
 
 
+class WorkCancelled(Exception):
+    """The user cancelled a main-thread read or write."""
+
+
 def _field_info(field: QgsField) -> FieldInfo:
     type_name = field.typeName()
     is_numeric = field.isNumeric()
@@ -24,6 +28,8 @@ def _field_info(field: QgsField) -> FieldInfo:
 def build_layer_snapshot(
     layer: QgsVectorLayer,
     selected_fids: Optional[Iterable[int]] = None,
+    on_progress=None,
+    should_cancel=None,
 ) -> LayerSnapshot:
     """Copy geometries/attributes needed for offline checks.
 
@@ -56,7 +62,14 @@ def build_layer_snapshot(
 
     fid_filter = set(selected_fids) if selected_fids is not None else None
     features: List[FeatureRecord] = []
+    total = int(layer.featureCount()) if fid_filter is None else len(fid_filter)
+    seen = 0
     for feature in layer.getFeatures(request):
+        if should_cancel is not None and should_cancel():
+            raise WorkCancelled()
+        seen += 1
+        if on_progress is not None and (seen == 1 or seen % 250 == 0):
+            on_progress(seen, total if total >= 0 else None)
         if fid_filter is not None and feature.id() not in fid_filter:
             continue
         geom = feature.geometry()
@@ -69,6 +82,9 @@ def build_layer_snapshot(
         for name in field_names:
             attrs[name] = feature.attribute(name)
         features.append(FeatureRecord(fid=int(feature.id()), wkt=wkt, attrs=attrs))
+
+    if on_progress is not None:
+        on_progress(seen, total if total >= 0 else seen)
 
     return LayerSnapshot(
         layer_id=layer.id(),

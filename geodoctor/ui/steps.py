@@ -847,6 +847,8 @@ class SettingsPage(QWidget):
 
         scroll.setWidget(body)
         outer.addWidget(scroll, 1)
+        self.banner = StateBanner(self)
+        outer.addWidget(self.banner)
         self.retranslate_ui(self._lang)
 
     def set_key_state(self, state: str, *, localhost: bool = False) -> None:

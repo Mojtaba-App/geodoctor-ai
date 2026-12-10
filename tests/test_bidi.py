@@ -9,13 +9,17 @@ from geodoctor.ui.bidi import polish_fa_ui_text, strip_trailing_ellipsis, ui_tex
 
 
 class BidiTests(unittest.TestCase):
-    def test_ellipsis_normalized_on_labels(self):
-        out = polish_fa_ui_text("مرور...")
-        self.assertIn("…", out)
+    def test_ellipsis_moves_in_front_of_persian(self):
+        out = polish_fa_ui_text("در حال بررسی...")
+        self.assertTrue(out.startswith("\u202b…در حال بررسی"))
+        self.assertTrue(out.endswith("\u202c"))
         self.assertNotIn("...", out)
+        # The dots are not left trailing behind the words.
+        self.assertFalse(out[:-1].endswith("…"))
 
-    def test_button_strips_trailing_ellipsis(self):
-        self.assertEqual(polish_fa_ui_text("مرور…", for_button=True), "مرور")
+    def test_button_ellipsis_also_leads(self):
+        out = polish_fa_ui_text("مرور…", for_button=True)
+        self.assertTrue(out.startswith("\u202b…مرور"))
         self.assertEqual(strip_trailing_ellipsis("وارد کردن…"), "وارد کردن")
         self.assertEqual(ui_text("Browse…", "en", for_button=True), "Browse")
 

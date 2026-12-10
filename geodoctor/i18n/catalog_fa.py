@@ -329,6 +329,24 @@ FA: dict[str, str] = {
     "Host rejected the key. Store a valid API key, then retest.": (
         "میزبان کلید را نپذیرفت. کلید معتبر ذخیره کنید، بعد دوباره تست کنید."
     ),
+    "The server answered, but rejected this API key. "
+    "Copy it again from the provider and store it.": (
+        "سرور جواب داد، اما این کلید را نپذیرفت. کلید را دوباره از سرویس کپی کنید و ذخیره کنید."
+    ),
+    "This key is only kept for the current QGIS session. "
+    "Unlock Authentication and save it again if you want it next time.": (
+        "این کلید فقط تا وقتی QGIS باز است می‌ماند. برای دفعه بعد، Authentication را باز کنید و دوباره ذخیره کنید."
+    ),
+    "The server did not answer in time. Check the address, then try again.": (
+        "سرور به‌موقع جواب نداد. آدرس را بررسی کنید و دوباره تلاش کنید."
+    ),
+    "Testing connection…": "در حال تست اتصال…",
+    "Preparing preview…": "در حال آماده‌سازی پیش‌نمایش…",
+    "Preparing preview of {layer}…": "در حال پیش‌نمایش {layer}…",
+    "Reading layers…": "در حال خواندن لایه‌ها…",
+    "Reading {layer}…": "در حال خواندن {layer}…",
+    "Writing the fixed copy…": "در حال نوشتن نسخه اصلاح‌شده…",
+    "Writing {layer}…": "در حال نوشتن {layer}…",
     "This host requires an API key. "
     "Click «Store API key securely…», then retry Test connection.": (
         "این میزبان به کلید API نیاز دارد. کلید را امن ذخیره کنید، سپس تست را تکرار کنید."

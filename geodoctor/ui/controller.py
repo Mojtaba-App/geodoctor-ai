@@ -18,7 +18,14 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox,
     QTableWidgetItem,
 )
-from qgis.core import Qgis, QgsApplication, QgsProject, QgsSettings, QgsVectorLayer
+from qgis.core import (
+    Qgis,
+    QgsApplication,
+    QgsProject,
+    QgsSettings,
+    QgsVectorLayer,
+    QgsWkbTypes,
+)
 
 from ..ai.auth_store import (
     api_key_storage_state,
@@ -52,7 +59,7 @@ from ..core.api_config import (
 )
 from ..core.i18n import t
 from ..core.persian import localize_ui_number
-from ..core.layer_snapshot import build_layer_snapshot
+from ..core.layer_snapshot import WorkCancelled, build_layer_snapshot
 from ..core.models import Finding, LayerProfile, LayerSnapshot, RuleResult
 from ..core.settings_keys import (
     KEY_AI_BASE_URL,
@@ -117,6 +124,9 @@ class DockController:
         self._device_cancel: bool = False
         self._device_net_failures: int = 0
         self._device_timer: Optional[QTimer] = None
+        self._ui_locked = False
+        self._snapshot_cancel = False
+        self._probe_reply = None
         self._device_ui_timer: Optional[QTimer] = None
 
         # Stepper clicks go through gated navigation.
@@ -214,9 +224,14 @@ class DockController:
     # ----- translation helper -----
 
     def _t(self, source: str, **kwargs) -> str:
-        lang = getattr(self.dock, "_language", None)
+        lang = getattr(self.dock, "_language", None) or "en"
         result = t(source, lang)
-        return result.format(**kwargs) if kwargs else result
+        if kwargs:
+            try:
+                result = result.format(**kwargs)
+            except (KeyError, ValueError):
+                pass
+        return ui_text(result, lang)
 
     def _digits(self, value) -> str:
         return localize_ui_number(value, self._lang())
@@ -416,7 +431,42 @@ class DockController:
         layers = self.selected_vector_layers()
         if not layers:
             raise ValueError(self._t("Select one or more vector layers in the Data step."))
-        return [build_layer_snapshot(layer) for layer in layers]
+        counts = [int(layer.featureCount()) for layer in layers]
+        heavy = any(count < 0 or count >= 2000 for count in counts)
+        known = sum(count for count in counts if count > 0)
+        if heavy:
+            self._snapshot_cancel = False
+            self._set_busy(
+                True,
+                self._t("Reading layers…"),
+                indeterminate=any(count < 0 for count in counts) or known <= 0,
+            )
+            QApplication.processEvents()
+        snapshots: List[LayerSnapshot] = []
+        done_base = 0
+        for layer, count in zip(layers, counts):
+            layer_name = layer.name()
+
+            def on_progress(done: int, _total, base=done_base, name=layer_name) -> None:
+                if not heavy:
+                    return
+                if known > 0:
+                    self.dock.status_strip.set_progress(
+                        int((base + done) * 100 / known),
+                        self._t("Reading {layer}…").format(layer=name),
+                    )
+                QApplication.processEvents()
+
+            snapshots.append(
+                build_layer_snapshot(
+                    layer,
+                    on_progress=on_progress if heavy else None,
+                    should_cancel=lambda: self._snapshot_cancel,
+                )
+            )
+            if count > 0:
+                done_base += count
+        return snapshots
 
     # ----- rules -----
 
@@ -433,14 +483,16 @@ class DockController:
         pack = self.dock.data_step.domain_pack.currentData() or "custom"
         new_rules: List[Rule] = []
         for layer in layers:
-            snap = build_layer_snapshot(layer)
+            geom = QgsWkbTypes.geometryType(layer.wkbType())
+            is_polygon = geom == QgsWkbTypes.PolygonGeometry
+            is_line = geom == QgsWkbTypes.LineGeometry
             if pack == "custom":
                 new_rules.extend(
-                    default_geometry_rules(layer.name(), snap.is_polygon, snap.is_line)
+                    default_geometry_rules(layer.name(), is_polygon, is_line)
                 )
             else:
                 new_rules.extend(
-                    domain_pack_rules(pack, layer.name(), snap.is_polygon, snap.is_line)
+                    domain_pack_rules(pack, layer.name(), is_polygon, is_line)
                 )
         self.rules = new_rules
         self._render_rules()
@@ -846,21 +898,38 @@ class DockController:
         except ValueError as exc:
             self._error(str(exc))
             return
+        self._ui_locked = True
+        self._snapshot_cancel = False
         self.dock.rules_step.banner.show_state(
             StateBanner.ROLE_LOADING,
             self._t("Calling your AI provider…"),
         )
-        QgsApplication.setOverrideCursor(Qt.WaitCursor)
+        self._set_busy(True, self._t("Calling your AI provider…"), indeterminate=True)
         try:
-            ruleset = provider.extract_rules(spec, fields, locale)
+            ruleset = provider.extract_rules(
+                spec,
+                fields,
+                locale,
+                is_cancelled=lambda: self._snapshot_cancel,
+                on_reply=self._hold_probe,
+            )
         except ProviderError as exc:
-            self._error(str(exc))
+            self._unlock_ui()
+            if exc.kind == "cancelled":
+                self.dock.rules_step.banner.show_state(
+                    StateBanner.ROLE_CANCELLED, self._t("Task cancelled.")
+                )
+                return
+            self._error(str(exc), banner=self.dock.rules_step.banner)
             return
         except Exception as exc:  # noqa: BLE001
-            self._error(self._t("AI extraction failed: {e}").format(e=exc))
+            self._unlock_ui()
+            self._error(
+                self._t("AI extraction failed: {e}").format(e=exc),
+                banner=self.dock.rules_step.banner,
+            )
             return
-        finally:
-            QgsApplication.restoreOverrideCursor()
+        self._unlock_ui()
 
         new_rules: List[Rule] = []
         for item in ruleset.get("rules") or []:
@@ -906,24 +975,48 @@ class DockController:
 
     # ----- task lifecycle -----
 
-    def _set_busy(self, busy: bool, label: str = "") -> None:
+    def _set_busy(self, busy: bool, label: str = "", indeterminate: bool = False) -> None:
         if busy:
-            self.dock.status_strip.set_busy(label)
+            self.dock.status_strip.set_busy(label, indeterminate=indeterminate)
         else:
+            self._probe_reply = None
             self.dock.status_strip.set_idle()
 
+    def _unlock_ui(self) -> None:
+        self._ui_locked = False
+        self._snapshot_cancel = False
+        self._set_busy(False)
+
+    def _hold_probe(self, reply) -> None:
+        self._probe_reply = reply
+
     def cancel_task(self) -> None:
+        self._snapshot_cancel = True
+        reply = self._probe_reply
+        if reply is not None:
+            try:
+                reply.abort()
+            except RuntimeError:
+                pass
         if self._active_task is not None:
             self._active_task.cancel()
 
     # ----- profiling -----
 
     def run_profiling(self) -> None:
-        if self._active_task is not None:
+        if self._active_task is not None or self._ui_locked:
             return
+        self._ui_locked = True
         try:
             snapshots = self._build_snapshots()
+        except WorkCancelled:
+            self._unlock_ui()
+            self.dock.data_step.banner.show_state(
+                StateBanner.ROLE_CANCELLED, self._t("Task cancelled.")
+            )
+            return
         except Exception as exc:  # noqa: BLE001
+            self._unlock_ui()
             self._error(str(exc))
             return
         self._snapshots = snapshots
@@ -947,7 +1040,7 @@ class DockController:
         self._active_task = None
         self.profiles = profiles
         self._data_done = True
-        self._set_busy(False)
+        self._unlock_ui()
 
         # Profile table: Layer | Geometry | CRS | Features
         table = self.dock.data_step.profile_table
@@ -987,7 +1080,7 @@ class DockController:
     # ----- checks -----
 
     def run_checks(self) -> None:
-        if self._active_task is not None:
+        if self._active_task is not None or self._ui_locked:
             return
         if not self._data_done:
             self._error(
@@ -1001,9 +1094,17 @@ class DockController:
                 )
             )
             return
+        self._ui_locked = True
         try:
             snapshots = self._build_snapshots()
+        except WorkCancelled:
+            self._unlock_ui()
+            self.dock.check_step.banner.show_state(
+                StateBanner.ROLE_CANCELLED, self._t("Task cancelled.")
+            )
+            return
         except Exception as exc:  # noqa: BLE001
+            self._unlock_ui()
             self._error(str(exc))
             return
         self._snapshots = snapshots
@@ -1033,7 +1134,7 @@ class DockController:
         self._check_done = True
         self._fix_done = False
         self._rules_changed_since_check = False
-        self._set_busy(False)
+        self._unlock_ui()
         self._render_findings()
         summary = {
             key: self._digits(value) for key, value in summarize_results(results).items()
@@ -1149,12 +1250,12 @@ class DockController:
 
     def _on_task_failed(self, message: str) -> None:
         self._active_task = None
-        self._set_busy(False)
+        self._unlock_ui()
         self._error(message)
 
     def _on_task_canceled(self) -> None:
         self._active_task = None
-        self._set_busy(False)
+        self._unlock_ui()
         self.dock.check_step.banner.show_state(
             StateBanner.ROLE_CANCELLED,
             self._t("Task cancelled. Partial results were discarded."),
@@ -1164,8 +1265,9 @@ class DockController:
             self._t("Task cancelled."),
         )
 
-    def _error(self, message: str) -> None:
-        self.dock.check_step.banner.show_state(StateBanner.ROLE_ERROR, message)
+    def _error(self, message: str, banner=None) -> None:
+        target = banner if banner is not None else self.dock.check_step.banner
+        target.show_state(StateBanner.ROLE_ERROR, message)
         QMessageBox.warning(self.dock, self._t("GeoDoctor AI"), message)
 
     # ----- fixes -----
@@ -1248,40 +1350,90 @@ class DockController:
         # No rows selected → primary means continue to Report (with confirm dialog).
         self.dock.fix_step.footer.set_primary_enabled(True)
 
-    def preview_persian_fixes(self) -> None:
+    def _run_preview(self, kind: str) -> None:
+        """Build a fix preview, with a progress bar when the layer is large."""
+        if self._ui_locked or self._active_task is not None:
+            return
+        self._ui_locked = True
+        self._snapshot_cancel = False
+        banner = self.dock.fix_step.banner
         try:
             snapshots = self._ensure_snapshots()
-        except Exception as exc:  # noqa: BLE001
-            self._error(str(exc))
+        except WorkCancelled:
+            self._unlock_ui()
+            banner.show_state(StateBanner.ROLE_CANCELLED, self._t("Task cancelled."))
             return
-        self.fix_previews = propose_persian_cleanup_fixes(snapshots)
+        except Exception as exc:  # noqa: BLE001
+            self._unlock_ui()
+            self._error(str(exc), banner=banner)
+            return
+        if kind == "geometry" and not self.findings:
+            self._unlock_ui()
+            self._error(self._t("Run checks first to find invalid geometries."), banner=banner)
+            return
+        total = sum(len(snapshot.features) for snapshot in snapshots)
+        heavy = total >= 2000 or (kind == "geometry" and len(self.findings) >= 200)
+        if heavy:
+            banner.show_state(StateBanner.ROLE_LOADING, self._t("Preparing preview…"))
+            self._set_busy(True, self._t("Preparing preview…"))
+            QApplication.processEvents()
+
+        def on_features(seen: int, layer_name: str) -> None:
+            if not heavy or total <= 0:
+                return
+            self.dock.status_strip.set_progress(
+                int(seen * 100 / total),
+                self._t("Preparing preview of {layer}…").format(layer=layer_name),
+            )
+            QApplication.processEvents()
+
+        def on_findings(seen: int, count: int) -> None:
+            if not heavy:
+                return
+            self.dock.status_strip.set_progress(
+                int(seen * 100 / max(count, 1)),
+                self._t("Preparing preview…"),
+            )
+            QApplication.processEvents()
+
+        try:
+            if kind == "persian":
+                self.fix_previews = propose_persian_cleanup_fixes(
+                    snapshots,
+                    on_progress=on_features if heavy else None,
+                    should_cancel=lambda: self._snapshot_cancel,
+                )
+                message = self._t("Persian cleanup preview ready ({n} changes).").format(
+                    n=len(self.fix_previews)
+                )
+            else:
+                self.fix_previews = propose_make_valid_fixes(
+                    snapshots,
+                    self.findings,
+                    on_progress=on_findings if heavy else None,
+                    should_cancel=lambda: self._snapshot_cancel,
+                )
+                message = self._t(
+                    "Invalid geometry repair preview ready ({n} geometries)."
+                ).format(n=len(self.fix_previews))
+        except WorkCancelled:
+            self._unlock_ui()
+            banner.show_state(StateBanner.ROLE_CANCELLED, self._t("Task cancelled."))
+            return
+        except Exception as exc:  # noqa: BLE001
+            self._unlock_ui()
+            self._error(str(exc), banner=banner)
+            return
+        self._unlock_ui()
         self._render_fix_previews()
         self.dock.tabs.setCurrentWidget(self.dock.fix_step)
-        self.dock.fix_step.banner.show_state(
-            StateBanner.ROLE_INFO,
-            self._t("Persian cleanup preview ready ({n} changes).").format(
-                n=len(self.fix_previews)
-            ),
-        )
+        banner.show_state(StateBanner.ROLE_INFO, message)
+
+    def preview_persian_fixes(self) -> None:
+        self._run_preview("persian")
 
     def preview_geometry_fixes(self) -> None:
-        try:
-            snapshots = self._ensure_snapshots()
-        except Exception as exc:  # noqa: BLE001
-            self._error(str(exc))
-            return
-        if not self.findings:
-            self._error(self._t("Run checks first to find invalid geometries."))
-            return
-        self.fix_previews = propose_make_valid_fixes(snapshots, self.findings)
-        self._render_fix_previews()
-        self.dock.tabs.setCurrentWidget(self.dock.fix_step)
-        self.dock.fix_step.banner.show_state(
-            StateBanner.ROLE_INFO,
-            self._t("Invalid geometry repair preview ready ({n} geometries).").format(
-                n=len(self.fix_previews)
-            ),
-        )
+        self._run_preview("geometry")
 
     def _render_fix_previews(self) -> None:
         table = self.dock.fix_step.preview_table
@@ -1380,13 +1532,39 @@ class DockController:
         if not selected:
             self._error(self._t("No fixes selected."))
             return
+        self._ui_locked = True
+        self._snapshot_cancel = False
+        self.dock.fix_step.banner.show_state(
+            StateBanner.ROLE_LOADING, self._t("Writing the fixed copy…")
+        )
+        self._set_busy(True, self._t("Writing the fixed copy…"), indeterminate=True)
+        QApplication.processEvents()
+
+        def on_write(layer_name: str, _seen: int) -> None:
+            self.dock.status_strip.progress.setFormat(
+                self._t("Writing {layer}…").format(layer=layer_name)
+            )
+            QApplication.processEvents()
+
         try:
             path, changelog = apply_fixes_to_new_gpkg(
-                layers, selected, self.output_gpkg_path
+                layers,
+                selected,
+                self.output_gpkg_path,
+                on_progress=on_write,
+                should_cancel=lambda: self._snapshot_cancel,
             )
-        except Exception as exc:  # noqa: BLE001
-            self._error(str(exc))
+        except WorkCancelled:
+            self._unlock_ui()
+            self.dock.fix_step.banner.show_state(
+                StateBanner.ROLE_CANCELLED, self._t("Task cancelled.")
+            )
             return
+        except Exception as exc:  # noqa: BLE001
+            self._unlock_ui()
+            self._error(str(exc), banner=self.dock.fix_step.banner)
+            return
+        self._unlock_ui()
         self.changelog = changelog
         self._fix_done = True
         self._render_changelog()
@@ -1943,19 +2121,39 @@ class DockController:
                 8,
             )
 
+    def _connection_failure_text(self, exc: ProviderError, settings) -> str:
+        if getattr(exc, "kind", "") == "auth":
+            text = self._t(
+                "The server answered, but rejected this API key. "
+                "Copy it again from the provider and store it."
+            )
+            if not get_authcfg_id(settings):
+                text += "\n\n" + self._t(
+                    "This key is only kept for the current QGIS session. "
+                    "Unlock Authentication and save it again if you want it next time."
+                )
+            return text
+        if getattr(exc, "kind", "") == "timeout":
+            return self._t(
+                "The server did not answer in time. Check the address, then try again."
+            )
+        detail = str(exc).strip() or "—"
+        return self._t("AI connection test failed: {e}").format(e=detail)
+
     def test_ai_connection(self) -> None:
         """Probe the configured provider without sending specification text."""
         base_url = self.dock.settings_page.ai_base_url.text().strip()
         model = self.dock.settings_page.ai_model.text().strip()
+        page = self.dock.settings_page
         if not base_url:
-            self._error(self._t("Set AI Base URL in Settings first."))
+            self._error(self._t("Set AI Base URL in Settings first."), banner=page.banner)
             return
         if not model:
-            self._error(self._t("Set AI model name in Settings first."))
+            self._error(self._t("Set AI model name in Settings first."), banner=page.banner)
             return
         err = validate_ai_endpoint(base_url)
         if err:
-            self._error(err)
+            self._error(err, banner=page.banner)
             return
         # Persist URL/model before probing so extract uses the same values.
         settings = QgsSettings()
@@ -1968,12 +2166,16 @@ class DockController:
             if get_authcfg_id(settings):
                 clear_authcfg_id(settings)
                 self._error(
-                    self._t("Saved key reference was invalid. Store the API key again, then retest.")
+                    self._t("Saved key reference was invalid. Store the API key again, then retest."),
+                    banner=page.banner,
                 )
             else:
                 self._error(
-                    self._t("This host needs an API key. Store it securely, then retest.")
+                    self._t("This host needs an API key. Store it securely, then retest."),
+                    banner=page.banner,
                 )
+            return
+        if self._ui_locked or self._active_task is not None:
             return
         try:
             provider = UserHttpAIProvider(
@@ -1983,32 +2185,40 @@ class DockController:
                 timeout_ms=20000,
             )
         except ValueError as exc:
-            self._error(str(exc))
+            self._error(str(exc), banner=self.dock.settings_page.banner)
             return
-        QgsApplication.setOverrideCursor(Qt.WaitCursor)
+        self._ui_locked = True
+        self._snapshot_cancel = False
+        page = self.dock.settings_page
+        page.test_ai_btn.setEnabled(False)
+        page.banner.show_state(StateBanner.ROLE_LOADING, self._t("Testing connection…"))
+        self._set_busy(True, self._t("Testing connection…"), indeterminate=True)
+        QApplication.processEvents()
         try:
-            result = provider.test_connection()
-        except ProviderError as exc:
-            detail = str(exc)
-            auth_needed = any(
-                token in detail
-                for token in (
-                    "401",
-                    "403",
-                    "Unauthorized",
-                    "requires authentication",
-                    "Host requires authentication",
-                )
+            result = provider.test_connection(
+                is_cancelled=lambda: self._snapshot_cancel,
+                on_reply=self._hold_probe,
             )
-            if auth_needed:
-                detail = self._t("Host rejected the key. Store a valid API key, then retest.")
-            self._error(detail)
+        except ProviderError as exc:
+            self._unlock_ui()
+            page.test_ai_btn.setEnabled(True)
+            if exc.kind == "cancelled":
+                page.banner.show_state(
+                    StateBanner.ROLE_CANCELLED, self._t("Task cancelled.")
+                )
+                return
+            self._error(self._connection_failure_text(exc, settings), banner=page.banner)
             return
         except Exception as exc:  # noqa: BLE001
-            self._error(self._t("AI connection test failed: {e}").format(e=exc))
+            self._unlock_ui()
+            page.test_ai_btn.setEnabled(True)
+            self._error(
+                self._t("AI connection test failed: {e}").format(e=exc),
+                banner=page.banner,
+            )
             return
-        finally:
-            QgsApplication.restoreOverrideCursor()
+        self._unlock_ui()
+        page.test_ai_btn.setEnabled(True)
         from ..ai.connection_summary import format_connection_ok
 
         message = format_connection_ok(result, self._lang(), self._t)

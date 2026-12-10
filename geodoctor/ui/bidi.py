@@ -7,6 +7,8 @@ import re
 
 FSI = "\u2068"
 PDI = "\u2069"
+RLE = "\u202b"
+PDF = "\u202c"
 
 _ELLIPSIS_RE = re.compile(r"(\s*)(\.\.\.|…)\s*$")
 # Only isolate clear LTR tokens (URLs / EPSG), not every Latin word like API.
@@ -25,23 +27,36 @@ def isolate_ltr(fragment: str) -> str:
     return f"{FSI}{frag}{PDI}"
 
 
+def place_trailing_ellipsis_in_front(text: str) -> str:
+    """Put a trailing ellipsis in front of a Persian sentence.
+
+    In RTL a final … is drawn on the left, behind the words. A leading …
+    inside an RTL embedding stays on the right, in front of the sentence,
+    including inside LTR painters such as a progress bar.
+    """
+    text = re.sub(r"\.\.\.", "…", text or "")
+    match = _ELLIPSIS_RE.search(text)
+    if match is None:
+        return text
+    body = text[: match.start()].rstrip()
+    if not body or body.startswith(RLE):
+        return text
+    return f"{RLE}…{body}{PDF}"
+
+
 def polish_fa_ui_text(text: str, *, for_button: bool = False) -> str:
     """Polish Persian UI text.
 
-    Buttons: no trailing ellipsis (avoids ``...مرور`` / clipped captions).
-    Labels: keep sentence ellipsis; isolate URLs/EPSG only.
+    Trailing ellipsis moves in front of the sentence. URLs and EPSG stay isolated.
+    ``for_button`` is accepted so callers can keep the same signature.
     """
-    text = text or ""
-    if for_button:
-        text = strip_trailing_ellipsis(text)
-    else:
-        text = re.sub(r"\.\.\.", "…", text)
+    del for_button
+    text = place_trailing_ellipsis_in_front(text or "")
 
     def _repl(match: re.Match) -> str:
         return isolate_ltr(match.group(0))
 
-    text = _LTR_TOKEN_RE.sub(_repl, text)
-    return text
+    return _LTR_TOKEN_RE.sub(_repl, text)
 
 
 def ui_text(text: str, language: str, *, for_button: bool = False) -> str:

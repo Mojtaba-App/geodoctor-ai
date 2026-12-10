@@ -7,6 +7,7 @@ from typing import Iterable, List, Set
 
 from qgis.core import QgsGeometry
 
+from ..core.layer_snapshot import WorkCancelled
 from ..core.models import Finding, LayerSnapshot
 from ..core.persian import propose_text_fix
 from .models import FixPreviewItem
@@ -16,8 +17,11 @@ def propose_persian_cleanup_fixes(
     snapshots: Iterable[LayerSnapshot],
     *,
     digit_style: str = "persian",
+    on_progress=None,
+    should_cancel=None,
 ) -> List[FixPreviewItem]:
     items: List[FixPreviewItem] = []
+    seen = 0
     for snapshot in snapshots:
         string_fields = [
             f.name
@@ -28,6 +32,11 @@ def propose_persian_cleanup_fixes(
         # Prefer declared string-like; still skip obvious numeric fields
         string_fields = [f.name for f in snapshot.fields if not f.is_numeric]
         for feature in snapshot.features:
+            if should_cancel is not None and should_cancel():
+                raise WorkCancelled()
+            seen += 1
+            if on_progress is not None and (seen == 1 or seen % 250 == 0):
+                on_progress(seen, snapshot.layer_name)
             for field_name in string_fields:
                 value = feature.attrs.get(field_name)
                 proposed = propose_text_fix(value, digit_style=digit_style)
@@ -52,6 +61,8 @@ def propose_persian_cleanup_fixes(
 def propose_make_valid_fixes(
     snapshots: Iterable[LayerSnapshot],
     findings: Iterable[Finding],
+    on_progress=None,
+    should_cancel=None,
 ) -> List[FixPreviewItem]:
     """Propose geometry makeValid for invalid_geometry findings only."""
     invalid_fids: Set[tuple] = set()
@@ -61,7 +72,14 @@ def propose_make_valid_fixes(
 
     items: List[FixPreviewItem] = []
     snap_by_id = {s.layer_id: s for s in snapshots}
+    seen = 0
+    total = max(len(invalid_fids), 1)
     for layer_id, fid in sorted(invalid_fids):
+        if should_cancel is not None and should_cancel():
+            raise WorkCancelled()
+        seen += 1
+        if on_progress is not None and (seen == 1 or seen % 25 == 0):
+            on_progress(seen, total)
         snapshot = snap_by_id.get(layer_id)
         if snapshot is None:
             continue

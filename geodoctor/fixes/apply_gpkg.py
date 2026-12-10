@@ -16,6 +16,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
+from ..core.layer_snapshot import WorkCancelled
 from .models import ChangeLogEntry, FixPreviewItem
 
 
@@ -27,6 +28,8 @@ def apply_fixes_to_new_gpkg(
     source_layers: Iterable[QgsVectorLayer],
     fixes: Iterable[FixPreviewItem],
     output_path: str,
+    on_progress=None,
+    should_cancel=None,
 ) -> Tuple[str, List[ChangeLogEntry]]:
     """Write copies of source layers into ``output_path`` with selected fixes applied.
 
@@ -63,7 +66,13 @@ def apply_fixes_to_new_gpkg(
         memory.updateFields()
 
         out_features: List[QgsFeature] = []
+        seen = 0
         for feature in layer.getFeatures():
+            if should_cancel is not None and should_cancel():
+                raise WorkCancelled()
+            seen += 1
+            if on_progress is not None and (seen == 1 or seen % 250 == 0):
+                on_progress(layer.name(), seen)
             new_feature = QgsFeature(memory.fields())
             new_feature.setAttributes(feature.attributes())
             geom = feature.geometry()

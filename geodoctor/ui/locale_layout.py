@@ -139,7 +139,8 @@ def apply_locale_layout(root: QWidget, language: str) -> None:
             header = widget.horizontalHeader()
             if header is not None:
                 header.setLayoutDirection(local_dir)
-                header.setDefaultAlignment(local_align)
+                # Column titles are centered in both languages; cell text stays leading.
+                header.setDefaultAlignment(Qt.AlignCenter)
                 header.setMinimumSectionSize(72)
             vheader = widget.verticalHeader()
             if vheader is not None:
@@ -156,7 +157,7 @@ def apply_locale_layout(root: QWidget, language: str) -> None:
         layout = widget.layout()
         if isinstance(layout, QFormLayout) and not force_ltr:
             # Leading alignment follows layout direction (no AlignAbsolute on form).
-            layout.setLabelAlignment(Qt.AlignLeading | Qt.AlignVCenter)
+            layout.setLabelAlignment(Qt.AlignHCenter | Qt.AlignVCenter)
             layout.setFormAlignment(Qt.AlignLeading | Qt.AlignTop)
             layout.setHorizontalSpacing(max(layout.horizontalSpacing(), 12))
             layout.setVerticalSpacing(max(layout.verticalSpacing(), 10))

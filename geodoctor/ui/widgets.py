@@ -198,7 +198,15 @@ class StatusStrip(QWidget):
         self.progress = QProgressBar(self)
         self.progress.setRange(0, 100)
         self.progress.setValue(0)
+        self.progress.setTextVisible(True)
         self.progress.setVisible(False)
+        self.progress.setStyleSheet(
+            "QProgressBar {"
+            " border: none; border-radius: 5px; min-height: 18px; max-height: 18px;"
+            " background: rgba(20, 122, 111, 0.16); color: palette(window-text); text-align: center;"
+            "}"
+            "QProgressBar::chunk { background: #147a6f; border-radius: 5px; }"
+        )
         self.cancel_btn = QPushButton(self)
         self.cancel_btn.setVisible(False)
         self.cancel_btn.clicked.connect(self.cancelRequested.emit)
@@ -214,21 +222,28 @@ class StatusStrip(QWidget):
             self.status_label.setText(ui_text(t("Ready", language), language))
 
     def set_idle(self, message: Optional[str] = None) -> None:
+        self.progress.setRange(0, 100)
         self.progress.setVisible(False)
         self.cancel_btn.setVisible(False)
         self.cancel_btn.setEnabled(False)
         self.status_label.setVisible(True)
         self.status_label.setText(message or t("Ready", self._lang))
 
-    def set_busy(self, message: str, value: int = 0) -> None:
+    def set_busy(self, message: str, value: int = 0, indeterminate: bool = False) -> None:
         self.status_label.setVisible(False)
         self.progress.setVisible(True)
         self.cancel_btn.setVisible(True)
         self.cancel_btn.setEnabled(True)
         self.progress.setFormat(message)
-        self.progress.setValue(max(0, min(100, value)))
+        if indeterminate:
+            self.progress.setRange(0, 0)
+        else:
+            self.progress.setRange(0, 100)
+            self.progress.setValue(max(0, min(100, value)))
 
     def set_progress(self, value: int, message: Optional[str] = None) -> None:
+        if self.progress.maximum() == 0:
+            self.progress.setRange(0, 100)
         if message:
             self.progress.setFormat(message)
         self.progress.setValue(max(0, min(100, value)))
@@ -345,5 +360,6 @@ def configure_data_table(table: QTableWidget) -> None:
     header = table.horizontalHeader()
     header.setSectionResizeMode(QHeaderView.Interactive)
     header.setStretchLastSection(True)
+    header.setDefaultAlignment(Qt.AlignCenter)
     table.verticalHeader().setVisible(False)
     table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
