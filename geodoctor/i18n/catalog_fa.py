@@ -278,10 +278,6 @@ FA: dict[str, str] = {
     "Refresh from last check": "بروزرسانی از آخرین بررسی",
     "Export HTML": "خروجی HTML",
     "Export CSV": "خروجی CSV",
-    "Official PDF/DOCX (coming soon)": "PDF/DOCX رسمی — به‌زودی",
-    "Official sealed PDF/DOCX is not available in this version yet.": (
-        "PDF/DOCX مهرشده رسمی در این نسخه هنوز در دسترس نیست."
-    ),
     "Open saved file": "باز کردن فایل ذخیره‌شده",
     "Requirement": "الزام",
     "Status": "وضعیت",

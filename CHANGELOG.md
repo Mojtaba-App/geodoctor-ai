@@ -14,6 +14,7 @@ Follow-up, still version 0.7.1:
 - Persian UI keeps logical order (no blanket right-to-left mark). Rule type, severity, and origin show Persian labels; saved rule codes stay English
 - HTML report is RTL in Persian, with Latin codes isolated. CSV stays English
 - Workflow steps scroll the next control into view after a selection
+- Report step no longer shows an Official PDF/DOCX (coming soon) control; export is HTML and CSV
 
 ## 0.7.0 — Phase 7–9 cloud hooks
 

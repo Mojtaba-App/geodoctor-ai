@@ -653,8 +653,6 @@ class ReportStep(QWidget):
         self.refresh_btn = QPushButton(self)
         self.html_btn = QPushButton(self)
         self.csv_btn = QPushButton(self)
-        self.official_btn = QPushButton(self)
-        self.official_btn.setEnabled(False)
         self.open_export_btn = QPushButton(self)
         self.open_export_btn.setEnabled(False)
         self.report_actions = ButtonRow(self, columns=2)
@@ -663,7 +661,6 @@ class ReportStep(QWidget):
                 self.refresh_btn,
                 self.html_btn,
                 self.csv_btn,
-                self.official_btn,
                 self.open_export_btn,
             ],
             2,
@@ -694,10 +691,6 @@ class ReportStep(QWidget):
         self.refresh_btn.setText(btn("Refresh from last check"))
         self.html_btn.setText(btn("Export HTML"))
         self.csv_btn.setText(btn("Export CSV"))
-        self.official_btn.setText(btn("Official PDF/DOCX (coming soon)"))
-        self.official_btn.setToolTip(
-            tr("Official sealed PDF/DOCX is not available in this version yet.")
-        )
         self.open_export_btn.setText(btn("Open saved file"))
         self.export_path.setText("")
         self.preview.setHorizontalHeaderLabels(

@@ -44,9 +44,9 @@ Release zip packaging will contain only the `geodoctor/` folder (plus root `meta
 | Capability | Offline free | Optional cloud |
 |---|---|---|
 | Profiling, 10 checks, manual rules, Persian cleanup, safe fixes | Yes | — |
-| HTML / CSV report | Yes | — |
+| HTML / CSV report (not an official certificate; no PDF/DOCX in the plugin) | Yes | — |
 | Device-code account + credits API client | — | After private server + domain |
-| Server AI + official PDF/DOCX + production payment | — | After go/no-go + FILL_IN launch flags |
+| Server AI + production payment | — | After go/no-go + FILL_IN launch flags |
 
 ## Translations (fa / en)
 
